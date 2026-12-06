@@ -128,3 +128,46 @@
     @apply font-sans;
   }
 }
+/* ---- Dashboard animations ---- */
+@keyframes gp-fade-up {
+  from { opacity: 0; transform: translateY(14px); }
+  to   { opacity: 1; transform: none; }
+}
+@keyframes gp-reveal {
+  from { clip-path: inset(0 100% 0 0); }
+  to   { clip-path: inset(0 0 0 0); }
+}
+@keyframes gp-grow-x {
+  from { transform: scaleX(0); }
+  to   { transform: scaleX(1); }
+}
+@keyframes gp-ping {
+  0%   { transform: scale(1); opacity: 0.6; }
+  100% { transform: scale(2.4); opacity: 0; }
+}
+
+.gp-fade-up {
+  animation: gp-fade-up 0.6s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation-delay: var(--d, 0ms);
+}
+.gp-reveal {
+  animation: gp-reveal 1.1s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation-delay: var(--d, 0ms);
+}
+.gp-grow-x {
+  transform-origin: left;
+  animation: gp-grow-x 0.9s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation-delay: var(--d, 0ms);
+}
+.gp-ping {
+  animation: gp-ping 1.6s ease-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gp-fade-up,
+  .gp-reveal,
+  .gp-grow-x,
+  .gp-ping {
+    animation: none;
+  }
+}
