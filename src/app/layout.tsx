@@ -1,6 +1,10 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
+import { Plus_Jakarta_Sans, Bricolage_Grotesque } from "next/font/google";
+
+const sans = Plus_Jakarta_Sans({ subsets: ["latin"], variable: "--font-sans-src" });
+const display = Bricolage_Grotesque({ subsets: ["latin"], variable: "--font-display-src" });
 
 const geistSans = Geist({
   variable: "--font-geist-sans",

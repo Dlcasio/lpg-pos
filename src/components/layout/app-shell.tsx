@@ -3,7 +3,7 @@
 import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Bell, Ellipsis, Flame, LogOut, X } from "lucide-react";
+import { Bell, Ellipsis, Flame, LogOut, User, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { AppRole } from "@/lib/auth/routes";
 import { NAV_ITEMS } from "./nav-items";
@@ -127,6 +127,15 @@ export function AppShell({
                         {ROLE_LABEL[role]}
                       </p>
                     </div>
+                    <Link
+                      href="/account"
+                      role="menuitem"
+                      onClick={() => setMenuOpen(false)}
+                      className="flex h-11 w-full items-center gap-2 rounded-lg px-3 text-sm text-neutral-700 hover:bg-neutral-100"
+                    >
+                      <User className="size-4" aria-hidden="true" />
+                      Account settings
+                    </Link>
                     <form action={signOutAction}>
                       <button
                         type="submit"

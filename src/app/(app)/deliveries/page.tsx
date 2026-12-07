@@ -1,14 +1,21 @@
+import { Suspense } from "react";
 import { requireRole } from "@/lib/auth/session";
-import { PlaceholderPage } from "@/components/layout/placeholder-page";
-import { streamed } from "@/components/streamed";
+import { body, display } from "@/lib/fonts";
+import { DeliveryDashboard, DeliveryDashboardSkeleton } from "./[id]/delivery-dashboard";
 
-export default streamed(async function DeliveriesPage() {
-  await requireRole(["owner", "cashier", "rider"]);
+export const instant = false;
+
+export default function DeliveriesPage() {
   return (
-    <PlaceholderPage
-      title="Deliveries"
-      description="Assign riders and track every delivery."
-      phase="Phase 5"
-    />
+    <div className={`${body.variable} ${display.variable} ${body.className} w-full`}>
+      <Suspense fallback={<DeliveryDashboardSkeleton />}>
+        <DashboardGate />
+      </Suspense>
+    </div>
   );
-});
+}
+
+async function DashboardGate() {
+  await requireRole(["owner", "cashier"]);
+  return <DeliveryDashboard />;
+}

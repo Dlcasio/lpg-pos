@@ -35,8 +35,8 @@ type Tab = "products" | "categories" | "charges";
 type Action = (prev: CatalogState, fd: FormData) => Promise<CatalogState>;
 
 const INPUT =
-  "h-10 w-full rounded-xl border border-neutral-200 bg-white px-3 text-sm outline-none transition placeholder:text-neutral-400 focus:border-orange-400 focus:ring-4 focus:ring-orange-100 disabled:bg-neutral-50 disabled:text-neutral-400";
-const LABEL = "mb-1 block text-xs font-medium text-neutral-600";
+  "h-11 w-full rounded-xl border border-neutral-800 bg-neutral-900 px-3 text-sm text-neutral-100 outline-none transition placeholder:text-neutral-500 focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20 disabled:opacity-50 [color-scheme:dark]";
+const LABEL = "mb-1.5 block text-xs font-medium text-neutral-400";
 
 /* ---------- shared pieces ---------- */
 
@@ -61,11 +61,11 @@ function EditorForm({
   return (
     <form
       action={formAction}
-      className="gp-fade-up rounded-xl border border-orange-200 bg-orange-50/40 p-4"
+      className="gp-fade-up rounded-xl border border-orange-500/30 bg-orange-500/5 p-4"
     >
       <div className="grid gap-3 sm:grid-cols-2">{children}</div>
       {state.error && (
-        <p role="alert" className="mt-3 flex items-start gap-2 text-sm text-red-700">
+        <p role="alert" className="mt-3 flex items-start gap-2 text-sm text-red-300">
           <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
           {state.error}
         </p>
@@ -74,7 +74,7 @@ function EditorForm({
         <button
           type="submit"
           disabled={pending}
-          className="inline-flex h-10 items-center gap-2 rounded-xl bg-orange-600 px-4 text-sm font-medium text-white transition hover:bg-orange-700 disabled:opacity-60"
+          className="inline-flex h-11 items-center gap-2 rounded-xl bg-orange-500 px-5 text-sm font-semibold text-white transition hover:bg-orange-400 disabled:opacity-60"
         >
           {pending && <Loader2 className="size-4 animate-spin" aria-hidden="true" />}
           Save
@@ -82,7 +82,7 @@ function EditorForm({
         <button
           type="button"
           onClick={onDone}
-          className="inline-flex h-10 items-center rounded-xl border border-neutral-200 bg-white px-4 text-sm font-medium text-neutral-700 transition hover:bg-neutral-50"
+          className="inline-flex h-11 items-center rounded-xl border border-neutral-700 px-5 text-sm font-medium text-neutral-200 transition hover:bg-neutral-800"
         >
           Cancel
         </button>
@@ -116,7 +116,7 @@ function ActiveToggle({
       <input type="hidden" name="active" value={String(!active)} />
       <button
         type="submit"
-        className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-neutral-500 transition hover:bg-neutral-100 hover:text-neutral-800"
+        className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-neutral-400 transition hover:bg-neutral-800 hover:text-white"
       >
         {active ? "Disable" : "Enable"}
       </button>
@@ -138,12 +138,12 @@ function Row({
   toggle: ReactNode;
 }) {
   return (
-    <li className="gp-fade-up flex items-center gap-3 py-3">
+    <li className="gp-fade-up flex items-center gap-3 py-3.5">
       <div className="min-w-0 flex-1">
-        <p className={`truncate text-sm font-medium ${active ? "text-neutral-900" : "text-neutral-400"}`}>
+        <p className={`truncate text-sm font-semibold ${active ? "text-neutral-100" : "text-neutral-500"}`}>
           {title}
           {!active && (
-            <span className="ml-2 rounded-full bg-neutral-100 px-2 py-0.5 text-xs font-medium text-neutral-500">
+            <span className="ml-2 rounded-full bg-neutral-800 px-2 py-0.5 text-xs font-medium text-neutral-400">
               Disabled
             </span>
           )}
@@ -154,7 +154,7 @@ function Row({
         type="button"
         onClick={onEdit}
         aria-label={`Edit ${title}`}
-        className="rounded-lg p-2 text-neutral-500 transition hover:bg-neutral-100 hover:text-neutral-800"
+        className="rounded-lg p-2 text-neutral-400 transition hover:bg-neutral-800 hover:text-white"
       >
         <Pencil className="size-4" aria-hidden="true" />
       </button>
@@ -168,7 +168,7 @@ function AddButton({ label, onClick }: { label: string; onClick: () => void }) {
     <button
       type="button"
       onClick={onClick}
-      className="inline-flex h-10 items-center gap-2 rounded-xl bg-orange-600 px-4 text-sm font-medium text-white transition hover:bg-orange-700 active:scale-[0.98]"
+      className="inline-flex h-11 items-center gap-2 rounded-xl bg-orange-500 px-5 text-sm font-semibold text-white shadow-lg shadow-orange-500/20 transition hover:bg-orange-400 active:scale-[0.98]"
     >
       <Plus className="size-4" aria-hidden="true" />
       {label}
@@ -178,7 +178,7 @@ function AddButton({ label, onClick }: { label: string; onClick: () => void }) {
 
 function Empty({ text }: { text: string }) {
   return (
-    <p className="rounded-xl border border-dashed border-neutral-300 py-10 text-center text-sm text-neutral-500">
+    <p className="rounded-xl border border-dashed border-neutral-700 py-10 text-center text-sm text-neutral-500">
       {text}
     </p>
   );
@@ -388,9 +388,12 @@ export function CatalogManager({
   ];
 
   return (
-    <div className="gp-fade-up rounded-2xl border border-neutral-200 bg-white p-5 shadow-sm">
+    <div className="gp-fade-up rounded-2xl border border-neutral-800 bg-neutral-900/60 p-5 sm:p-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div role="tablist" className="inline-flex w-fit flex-wrap gap-1 rounded-xl bg-neutral-100 p-1">
+        <div
+          role="tablist"
+          className="inline-flex w-fit flex-wrap gap-1 rounded-xl border border-neutral-800 bg-neutral-900 p-1"
+        >
           {TABS.map((t) => (
             <button
               key={t.id}
@@ -399,12 +402,14 @@ export function CatalogManager({
               onClick={() => go(t.id)}
               className={`rounded-lg px-3 py-1.5 text-sm font-medium transition ${
                 tab === t.id
-                  ? "bg-white text-neutral-900 shadow-sm"
-                  : "text-neutral-500 hover:text-neutral-800"
+                  ? "bg-orange-500 text-white"
+                  : "text-neutral-400 hover:text-neutral-100"
               }`}
             >
               {t.label}
-              <span className="ml-1.5 text-xs text-neutral-400">{t.count}</span>
+              <span className={`ml-1.5 text-xs ${tab === t.id ? "text-orange-100/80" : "text-neutral-500"}`}>
+                {t.count}
+              </span>
             </button>
           ))}
         </div>
@@ -429,7 +434,7 @@ export function CatalogManager({
           (products.length === 0 ? (
             <Empty text="No products yet. Add your first one." />
           ) : (
-            <ul className="divide-y divide-neutral-100">
+            <ul className="divide-y divide-neutral-800">
               {products.map((p) =>
                 editing === p.id ? (
                   <li key={p.id} className="py-3">
@@ -459,7 +464,7 @@ export function CatalogManager({
           (categories.length === 0 ? (
             <Empty text="No categories yet. Examples: Cylinders, Optionals." />
           ) : (
-            <ul className="divide-y divide-neutral-100">
+            <ul className="divide-y divide-neutral-800">
               {categories.map((c) =>
                 editing === c.id ? (
                   <li key={c.id} className="py-3">
@@ -483,7 +488,7 @@ export function CatalogManager({
           (charges.length === 0 ? (
             <Empty text="No extra charges yet. Example: Delivery fee." />
           ) : (
-            <ul className="divide-y divide-neutral-100">
+            <ul className="divide-y divide-neutral-800">
               {charges.map((c) =>
                 editing === c.id ? (
                   <li key={c.id} className="py-3">

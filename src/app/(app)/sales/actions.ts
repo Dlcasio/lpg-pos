@@ -1,12 +1,14 @@
 "use server";
 
 import { redirect } from "next/navigation";
+import { revalidatePath } from "next/cache";
 import { requireRole } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
 
 export type CreateSaleState = { error: string | null };
 
 const PRODUCT_TYPES = ["exchange", "new", "refill", "accessory"];
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Only these database messages are shown to the user; anything else is generic.
 const SAFE_PREFIXES = [
@@ -30,13 +32,86 @@ type RawItem = {
   returnedProductId?: unknown;
 };
 
+type RawCustomer = {
+  id?: unknown;
+  name?: unknown;
+  phone?: unknown;
+  address?: unknown;
+};
+
+const clean = (v: unknown, max: number) =>
+  typeof v === "string" ? v.trim().slice(0, max) : "";
+
+function cleanPhone(raw: string): string | null {
+  const t = raw.trim();
+  if (!t) return null;
+  return (t.startsWith("+") ? "+" : "") + t.replace(/\D/g, "");
+}
+
+// Saves a new customer, or does nothing if the customer already exists.
+// Returns an error message, or null when everything is fine.
+async function saveCustomer(storeId: string, raw: RawCustomer): Promise<string | null> {
+  // An existing customer was picked from the list: nothing to save.
+  if (typeof raw.id === "string" && raw.id) {
+    return UUID.test(raw.id) ? null : "Invalid customer.";
+  }
+
+  const name = clean(raw.name, 80);
+  const address = clean(raw.address, 300);
+  const phoneRaw = clean(raw.phone, 20);
+
+  if (!name) return "Enter the customer's name.";
+
+  const phone = cleanPhone(phoneRaw);
+  if (phoneRaw && (!phone || !/^\+?\d{5,19}$/.test(phone))) {
+    return "Enter a valid phone number.";
+  }
+
+  const supabase = await createClient();
+
+  // Same phone number = same customer, so don't add them twice.
+  if (phone) {
+    const { data: existing } = await supabase
+      .from("customers")
+      .select("id")
+      .eq("phone", phone)
+      .limit(1)
+      .maybeSingle();
+    if (existing) return null;
+  }
+
+  const { error } = await supabase.from("customers").insert({
+    store_id: storeId,
+    name,
+    phone,
+    address: address || null,
+    is_active: true,
+    is_walk_in: false,
+  });
+
+  if (error) {
+    if (error.code === "23505") return null; // already exists
+    console.error("save customer error:", error);
+    return "Could not save the customer. Please try again.";
+  }
+
+  revalidatePath("/customers");
+  revalidatePath("/deliveries/new");
+  return null;
+}
+
 export async function createSale(
   _prev: CreateSaleState,
   formData: FormData,
 ): Promise<CreateSaleState> {
-  await requireRole(["owner", "cashier"]);
+  const ctx = await requireRole(["owner", "cashier"]);
 
-  let payload: { items?: RawItem[]; amountTendered?: unknown; note?: unknown };
+  let payload: {
+    items?: RawItem[];
+    amountTendered?: unknown;
+    note?: unknown;
+    customer?: unknown;
+  };
   try {
     payload = JSON.parse(String(formData.get("payload") ?? ""));
   } catch {
@@ -48,7 +123,7 @@ export async function createSale(
     return { error: "Add at least one item to the sale." };
   }
 
-  const clean: Record<string, unknown>[] = [];
+  const clean2: Record<string, unknown>[] = [];
   for (const it of items) {
     if (it.saleType === "charge") {
       const amount = Number(it.amount);
@@ -60,7 +135,7 @@ export async function createSale(
       ) {
         return { error: "One of the extra charges is invalid." };
       }
-      clean.push({ charge_id: it.chargeId, sale_type: "charge", quantity: 1, amount });
+      clean2.push({ charge_id: it.chargeId, sale_type: "charge", quantity: 1, amount });
       continue;
     }
 
@@ -82,7 +157,7 @@ export async function createSale(
       }
     }
 
-    clean.push({
+    clean2.push({
       product_id: it.productId,
       sale_type: it.saleType,
       quantity: it.quantity,
@@ -100,9 +175,17 @@ export async function createSale(
       ? payload.note.trim().slice(0, 200)
       : null;
 
+  // Customer details (optional). Checked before the sale so the person
+  // can fix a mistake without losing the sale.
+  const rawCustomer = payload.customer;
+  if (rawCustomer && typeof rawCustomer === "object") {
+    const problem = await saveCustomer(ctx.profile.storeId, rawCustomer as RawCustomer);
+    if (problem) return { error: problem };
+  }
+
   const supabase = await createClient();
   const { data, error } = await supabase.rpc("create_sale", {
-    p_items: clean,
+    p_items: clean2,
     p_amount_tendered: tendered,
     p_note: note,
   });

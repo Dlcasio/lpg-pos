@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { streamed } from "@/components/streamed";
+export const instant = false;
 export default function NoAccessPage() {
   return (
     <div className="mx-auto max-w-md pt-16 text-center">

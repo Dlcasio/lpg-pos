@@ -6,10 +6,22 @@ import { requireRole } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
 import { streamed } from "@/components/streamed";
 import { CountUp } from "@/components/dashboard/count-up";
-import { Card, d } from "@/components/dashboard/widgets";
+import { d } from "@/components/dashboard/widgets";
+import { SalesShell } from "@/components/sales/sales-shell";
 import { SALE_TYPE_LABEL, type SaleType } from "@/lib/sales";
 import { formatShort, peso2, saleNo } from "@/lib/format";
-import { Banknote, Calculator, Package, Plus, Receipt, Search, Settings2 } from "lucide-react";
+import {
+  Banknote,
+  ChevronLeft,
+  ChevronRight,
+  Package,
+  Plus,
+  Receipt,
+  Search,
+  Settings2,
+  Wallet,
+} from "lucide-react";
+
 type Item = { product_name: string; quantity: number; sale_type: SaleType };
 type SaleRow = {
   id: string;
@@ -19,10 +31,15 @@ type SaleRow = {
   created_at: string;
   sale_items: Item[];
 };
-type TodayRow = {
-  total: number;
-  sale_items: { quantity: number; sale_type: SaleType }[];
+type Summary = {
+  sale_count: number;
+  total_amount: number;
+  sales_amount: number;
+  deposit_amount: number;
+  cylinders_sold: number;
 };
+
+const HEADING = "[font-family:var(--font-display)]";
 
 const RANGES = [
   { key: "today", label: "Today" },
@@ -33,7 +50,7 @@ const RANGES = [
 type RangeKey = (typeof RANGES)[number]["key"];
 
 const DAY = 86_400_000;
-const LIMIT = 100;
+const PAGE_SIZE = 25;
 
 function summarize(items: Item[]) {
   if (!items?.length) return { text: "—", type: "" };
@@ -48,10 +65,10 @@ function summarize(items: Item[]) {
 }
 
 const TONES = {
-  orange: "bg-orange-50 text-orange-600",
-  sky: "bg-sky-50 text-sky-600",
-  emerald: "bg-emerald-50 text-emerald-600",
-  violet: "bg-violet-50 text-violet-600",
+  orange: "bg-orange-500/10 text-orange-400",
+  sky: "bg-sky-500/10 text-sky-400",
+  emerald: "bg-emerald-500/10 text-emerald-400",
+  violet: "bg-violet-500/10 text-violet-400",
 } as const;
 
 function StatTile({
@@ -71,19 +88,19 @@ function StatTile({
 }) {
   return (
     <div
-      className="gp-fade-up rounded-2xl border border-neutral-200 bg-white p-5 transition duration-300 hover:-translate-y-0.5 hover:shadow-lg hover:shadow-neutral-900/5"
+      className="gp-fade-up rounded-2xl border border-neutral-800 bg-neutral-900/60 p-5 transition duration-300 hover:-translate-y-0.5 hover:border-neutral-700 hover:bg-neutral-900"
       style={d(delay)}
     >
       <div className="flex items-center justify-between">
-        <p className="text-sm font-medium text-neutral-500">{label}</p>
-        <div className={`flex size-9 items-center justify-center rounded-lg ${TONES[tone]}`}>
-          <Icon className="size-4" aria-hidden="true" />
+        <p className="text-sm font-medium text-neutral-400">{label}</p>
+        <div className={`flex size-10 items-center justify-center rounded-xl ${TONES[tone]}`}>
+          <Icon className="size-5" aria-hidden="true" />
         </div>
       </div>
-      <p className="mt-3 text-3xl font-semibold tracking-tight text-neutral-900">
+      <p className={`${HEADING} mt-4 text-3xl font-semibold tracking-tight text-white`}>
         {children}
       </p>
-      <p className="mt-1 text-xs text-neutral-400">{hint}</p>
+      <p className="mt-1 truncate text-xs text-neutral-500">{hint}</p>
     </div>
   );
 }
@@ -96,12 +113,21 @@ export default streamed(async function SalesPage({
   const ctx = await requireRole(["owner", "cashier"]);
   const sp = await searchParams;
 
+  // ---- Read and clean the URL options ------------------------------
   const rawRange = typeof sp.range === "string" ? sp.range : "today";
   const range: RangeKey = RANGES.some((r) => r.key === rawRange)
     ? (rawRange as RangeKey)
     : "today";
+  const rangeLabel = RANGES.find((r) => r.key === range)?.label ?? "Today";
+
   const q = (typeof sp.q === "string" ? sp.q : "").trim().slice(0, 60);
 
+  const rawPage = typeof sp.page === "string" ? parseInt(sp.page, 10) : 1;
+  const page =
+    Number.isFinite(rawPage) && rawPage >= 1 ? Math.min(rawPage, 10_000) : 1;
+  const offset = (page - 1) * PAGE_SIZE;
+
+  // ---- Date range (Philippine time, midnight to midnight) ----------
   const now = new Date();
   const todayStr = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Manila",
@@ -118,198 +144,300 @@ export default streamed(async function SalesPage({
 
   const supabase = await createClient();
 
+  // ---- Transactions list (one page at a time) ----------------------
   let listQuery = supabase
     .from("sales")
     .select(
       "id, sale_no, cashier_name, total, created_at, sale_items(product_name, quantity, sale_type)",
+      { count: "exact" },
     )
     .order("created_at", { ascending: false })
-    .limit(LIMIT);
+    .range(offset, offset + PAGE_SIZE - 1);
   if (rangeStart) listQuery = listQuery.gte("created_at", rangeStart.toISOString());
   if (q) {
-    listQuery = /^#?\d+$/.test(q)
-      ? listQuery.eq("sale_no", Number(q.replace("#", "")))
-      : listQuery.ilike("cashier_name", `%${q}%`);
+    if (/^#?\d{1,9}$/.test(q)) {
+      listQuery = listQuery.eq("sale_no", Number(q.replace("#", "")));
+    } else {
+      // Escape LIKE wildcards so "%" and "_" are searched literally.
+      const safe = q.replace(/[\\%_]/g, "\\$&");
+      listQuery = listQuery.ilike("cashier_name", `%${safe}%`);
+    }
   }
 
-  const todayQuery = supabase
-    .from("sales")
-    .select("total, sale_items(quantity, sale_type)")
-    .gte("created_at", todayStart.toISOString());
+  // ---- Totals for the selected range, calculated in SQL ------------
+  const summaryQuery = supabase.rpc("sales_range_summary", {
+    p_from: rangeStart ? rangeStart.toISOString() : null,
+    p_to: null,
+  });
 
-  const [listRes, todayRes] = await Promise.all([listQuery, todayQuery]);
+  const [listRes, summaryRes] = await Promise.all([listQuery, summaryQuery]);
 
-  const rows = (listRes.data ?? []) as SaleRow[];
-  const today = (todayRes.data ?? []) as TodayRow[];
+  const rows = (listRes.data ?? []) as unknown as SaleRow[];
+  const totalRows = listRes.count ?? 0;
+  const lastPage = Math.max(1, Math.ceil(totalRows / PAGE_SIZE));
 
-  const todayTotal = today.reduce((s, r) => s + Number(r.total), 0);
-  const todayCount = today.length;
-  const cylinders = today.reduce(
-    (s, r) =>
-      s +
-      (r.sale_items ?? [])
-      .filter((i) => ["exchange", "new", "refill"].includes(i.sale_type))
-        .reduce((a, i) => a + i.quantity, 0),
-    0,
-  );
-  const avg = todayCount ? todayTotal / todayCount : 0;
+  const sRow = (Array.isArray(summaryRes.data)
+    ? summaryRes.data[0]
+    : summaryRes.data) as Summary | null | undefined;
+  const salesAmount = Number(sRow?.sales_amount ?? 0);
+  const depositAmount = Number(sRow?.deposit_amount ?? 0);
+  const cashTotal = Number(sRow?.total_amount ?? 0);
+  const txCount = Number(sRow?.sale_count ?? 0);
+  const cylinders = Number(sRow?.cylinders_sold ?? 0);
+  const avg = txCount ? salesAmount / txCount : 0;
 
-  const href = (key: string) =>
-    `/sales?range=${key}${q ? `&q=${encodeURIComponent(q)}` : ""}`;
+  const href = (key: string, p = 1) =>
+    `/sales?range=${key}${q ? `&q=${encodeURIComponent(q)}` : ""}${p > 1 ? `&page=${p}` : ""}`;
   const filtered = q !== "" || range !== "all";
 
   return (
-    <div className="mx-auto max-w-6xl pb-10">
-      {/* Header */}
-      <div className="flex items-center gap-2">
-          {ctx.profile.role === "owner" && (
-            <Link
-              href="/sales/catalog"
-              className="inline-flex h-10 items-center gap-2 rounded-xl border border-neutral-200 bg-white px-4 text-sm font-medium text-neutral-700 transition hover:border-neutral-300 hover:bg-neutral-50"
-            >
-              <Settings2 className="size-4" aria-hidden="true" />
-              Catalog
-            </Link>
-          )}
-          <Link
-            href="/sales/new"
-            className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-orange-600 px-4 text-sm font-medium text-white shadow-sm shadow-orange-600/20 transition hover:bg-orange-700 active:scale-[0.98]"
-          >
-            <Plus className="size-4" aria-hidden="true" />
-            New sale
-          </Link>
-        </div>
-
-      {/* Today summary */}
-      <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <StatTile label="Today's sales" icon={Banknote} tone="orange" hint="Cash collected" delay={60}>
-          <CountUp value={todayTotal} prefix="₱" />
-        </StatTile>
-        <StatTile label="Transactions" icon={Receipt} tone="sky" hint="Sales made today" delay={120}>
-          <CountUp value={todayCount} />
-        </StatTile>
-        <StatTile label="Cylinders sold" icon={Package} tone="emerald" hint="Exchange, new and refill" delay={180}>
-          <CountUp value={cylinders} />
-        </StatTile>
-        <StatTile label="Average sale" icon={Calculator} tone="violet" hint="Per transaction today" delay={240}>
-          <CountUp value={avg} prefix="₱" />
-        </StatTile>
-      </div>
-
-      {/* Filters */}
-      <div
-        className="gp-fade-up mt-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
-        style={d(300)}
-      >
-        <nav aria-label="Date range" className="inline-flex w-fit flex-wrap gap-1 rounded-xl bg-neutral-100 p-1">
-          {RANGES.map((r) => (
-            <Link
-              key={r.key}
-              href={href(r.key)}
-              aria-current={range === r.key ? "page" : undefined}
-              className={`rounded-lg px-3 py-1.5 text-sm font-medium transition ${
-                range === r.key
-                  ? "bg-white text-neutral-900 shadow-sm"
-                  : "text-neutral-500 hover:text-neutral-800"
-              }`}
-            >
-              {r.label}
-            </Link>
-          ))}
-        </nav>
-        <form action="/sales" className="relative w-full sm:w-72">
-          <input type="hidden" name="range" value={range} />
-          <Search
-            className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-neutral-400"
-            aria-hidden="true"
-          />
-          <input
-            name="q"
-            defaultValue={q}
-            placeholder="Search sale # or cashier"
-            aria-label="Search sales"
-            className="h-10 w-full rounded-xl border border-neutral-200 bg-white pl-9 pr-3 text-sm outline-none transition placeholder:text-neutral-400 focus:border-orange-400 focus:ring-4 focus:ring-orange-100"
-          />
-        </form>
-      </div>
-
-      {/* List */}
-      <Card
-        className="mt-4"
-        title="Transactions"
-        subtitle={
-          rows.length === LIMIT
-            ? `Showing the latest ${LIMIT}`
-            : `${rows.length} ${rows.length === 1 ? "sale" : "sales"}`
-        }
-        delay={360}
-      >
-        {listRes.error ? (
-          <p role="alert" className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">
-            Couldn&apos;t load sales. Please refresh the page.
-          </p>
-        ) : rows.length === 0 ? (
-          <div className="flex flex-col items-center py-14 text-center">
-            <div className="flex size-12 items-center justify-center rounded-full bg-orange-50 text-orange-600">
-              <Receipt className="size-5" aria-hidden="true" />
-            </div>
-            <p className="mt-4 text-sm font-medium text-neutral-900">
-              {filtered ? "No sales match these filters" : "No sales yet"}
+    <SalesShell>
+      <div className="mx-auto w-full max-w-7xl pb-4">
+        {/* Header */}
+        <header className="gp-fade-up flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <p className="text-sm text-neutral-400">
+              Totals below cover: {rangeLabel.toLowerCase()}
             </p>
-            <p className="mt-1 text-sm text-neutral-500">
-              {filtered
-                ? "Try a different date range or search."
-                : "Your first sale will show up here."}
-            </p>
+            <h1 className={`${HEADING} text-2xl font-semibold tracking-tight text-white sm:text-3xl`}>
+              Sales
+            </h1>
+          </div>
+          <div className="flex items-center gap-2">
+            {ctx.profile.role === "owner" && (
+              <Link
+                href="/sales/catalog"
+                className="inline-flex h-11 items-center gap-2 rounded-xl border border-neutral-800 bg-neutral-900 px-4 text-sm font-medium text-neutral-200 transition hover:border-neutral-700 hover:bg-neutral-800"
+              >
+                <Settings2 className="size-4" aria-hidden="true" />
+                Catalog
+              </Link>
+            )}
             <Link
               href="/sales/new"
-              className="mt-5 inline-flex h-10 items-center gap-2 rounded-xl bg-orange-600 px-4 text-sm font-medium text-white transition hover:bg-orange-700"
+              className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-orange-500 px-5 text-sm font-semibold text-white shadow-lg shadow-orange-500/20 transition hover:bg-orange-400 active:scale-[0.98]"
             >
               <Plus className="size-4" aria-hidden="true" />
               New sale
             </Link>
           </div>
-        ) : (
-          <div className="-mx-2">
-            <div className="hidden grid-cols-[6.5rem_1fr_9rem_7rem] gap-3 px-3 pb-2 text-xs font-medium uppercase tracking-wide text-neutral-400 sm:grid">
-              <span>Sale</span>
-              <span>Items</span>
-              <span>Cashier</span>
-              <span className="text-right">Total</span>
-            </div>
-            <ul className="divide-y divide-neutral-100">
-              {rows.map((s, i) => {
-                const sum = summarize(s.sale_items);
-                return (
-                  <li key={s.id} className="gp-fade-up" style={d(Math.min(i, 10) * 40)}>
-                    <Link
-                      href={`/sales/${s.id}`}
-                      className="grid grid-cols-[5.5rem_1fr_auto] items-center gap-3 rounded-xl px-3 py-3 transition-colors hover:bg-neutral-50 sm:grid-cols-[6.5rem_1fr_9rem_7rem]"
-                    >
-                      <div>
-                        <p className="font-mono text-sm font-medium text-neutral-900">
-                          {saleNo(s.sale_no)}
-                        </p>
-                        <p className="text-xs text-neutral-400">{formatShort(s.created_at)}</p>
-                      </div>
-                      <div className="min-w-0">
-                        <p className="truncate text-sm text-neutral-800">{sum.text}</p>
-                        {sum.type && <p className="text-xs text-neutral-400">{sum.type}</p>}
-                      </div>
-                      <p className="hidden truncate text-sm text-neutral-600 sm:block">
-                        {s.cashier_name ?? "—"}
-                      </p>
-                      <p className="text-right text-sm font-semibold tabular-nums text-neutral-900">
-                        {peso2.format(Number(s.total))}
-                      </p>
-                    </Link>
-                  </li>
-                );
-              })}
-            </ul>
+        </header>
+
+        {summaryRes.error ? (
+          <p
+            role="alert"
+            className="mt-4 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300"
+          >
+            Couldn&apos;t load the totals. Please refresh the page.
+          </p>
+        ) : null}
+
+        {/* Summary for the selected range */}
+        <div className="mt-6 grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
+          <StatTile
+            label="Sales"
+            icon={Banknote}
+            tone="orange"
+            hint={`Cash collected ${peso2.format(cashTotal)} incl. deposits`}
+            delay={60}
+          >
+            <CountUp value={salesAmount} prefix="₱" />
+          </StatTile>
+          <StatTile
+            label="Deposits held"
+            icon={Wallet}
+            tone="violet"
+            hint="Refundable, not counted as sales"
+            delay={120}
+          >
+            <CountUp value={depositAmount} prefix="₱" />
+          </StatTile>
+          <StatTile
+            label="Transactions"
+            icon={Receipt}
+            tone="sky"
+            hint={`Average ${peso2.format(avg)} per sale`}
+            delay={180}
+          >
+            <CountUp value={txCount} />
+          </StatTile>
+          <StatTile
+            label="Cylinders sold"
+            icon={Package}
+            tone="emerald"
+            hint="Exchange, new and refill"
+            delay={240}
+          >
+            <CountUp value={cylinders} />
+          </StatTile>
+        </div>
+
+        {/* Filters */}
+        <div
+          className="gp-fade-up mt-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
+          style={d(300)}
+        >
+          <nav
+            aria-label="Date range"
+            className="inline-flex w-fit flex-wrap gap-1 rounded-xl border border-neutral-800 bg-neutral-900 p-1"
+          >
+            {RANGES.map((r) => (
+              <Link
+                key={r.key}
+                href={href(r.key)}
+                aria-current={range === r.key ? "page" : undefined}
+                className={`rounded-lg px-3 py-1.5 text-sm font-medium transition ${
+                  range === r.key
+                    ? "bg-orange-500 text-white"
+                    : "text-neutral-400 hover:text-neutral-100"
+                }`}
+              >
+                {r.label}
+              </Link>
+            ))}
+          </nav>
+          <form action="/sales" className="relative w-full sm:w-80">
+            <input type="hidden" name="range" value={range} />
+            <Search
+              className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-neutral-500"
+              aria-hidden="true"
+            />
+            <input
+              name="q"
+              defaultValue={q}
+              placeholder="Search sale # or cashier"
+              aria-label="Search sales"
+              className="h-11 w-full rounded-xl border border-neutral-800 bg-neutral-900 pl-9 pr-3 text-sm text-neutral-100 outline-none transition placeholder:text-neutral-500 focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20"
+            />
+          </form>
+        </div>
+
+        {/* List */}
+        <section
+          className="gp-fade-up mt-4 rounded-2xl border border-neutral-800 bg-neutral-900/60 p-5 sm:p-6"
+          style={d(360)}
+        >
+          <div className="flex items-end justify-between gap-3">
+            <h2 className={`${HEADING} text-lg font-semibold text-white`}>Transactions</h2>
+            <p className="text-sm text-neutral-500">
+              {totalRows === 0
+                ? "0 sales"
+                : `${offset + 1}–${offset + rows.length} of ${totalRows} ${totalRows === 1 ? "sale" : "sales"}`}
+            </p>
           </div>
-        )}
-      </Card>
-    </div>
+
+          <div className="mt-4">
+            {listRes.error ? (
+              <div
+                role="alert"
+                className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300"
+              >
+                Couldn&apos;t load sales.{" "}
+                {page > 1 ? (
+                  <Link href={href(range)} className="font-medium underline">
+                    Back to the first page
+                  </Link>
+                ) : (
+                  "Please refresh the page."
+                )}
+              </div>
+            ) : rows.length === 0 ? (
+              <div className="flex flex-col items-center py-14 text-center">
+                <div className="flex size-12 items-center justify-center rounded-full bg-orange-500/10 text-orange-400">
+                  <Receipt className="size-5" aria-hidden="true" />
+                </div>
+                <p className="mt-4 text-sm font-medium text-white">
+                  {filtered ? "No sales match these filters" : "No sales yet"}
+                </p>
+                <p className="mt-1 text-sm text-neutral-400">
+                  {filtered
+                    ? "Try a different date range or search."
+                    : "Your first sale will show up here."}
+                </p>
+                <Link
+                  href="/sales/new"
+                  className="mt-5 inline-flex h-10 items-center gap-2 rounded-xl bg-orange-500 px-4 text-sm font-semibold text-white transition hover:bg-orange-400"
+                >
+                  <Plus className="size-4" aria-hidden="true" />
+                  New sale
+                </Link>
+              </div>
+            ) : (
+              <div className="-mx-2">
+                <div className="hidden grid-cols-[6.5rem_1fr_9rem_7rem] gap-3 px-3 pb-2 text-[11px] font-semibold uppercase tracking-wider text-neutral-500 sm:grid">
+                  <span>Sale</span>
+                  <span>Items</span>
+                  <span>Cashier</span>
+                  <span className="text-right">Total</span>
+                </div>
+                <ul className="divide-y divide-neutral-800">
+                  {rows.map((s, i) => {
+                    const sum = summarize(s.sale_items);
+                    return (
+                      <li key={s.id} className="gp-fade-up" style={d(Math.min(i, 10) * 40)}>
+                        <Link
+                          href={`/sales/${s.id}`}
+                          className="grid grid-cols-[5.5rem_1fr_auto] items-center gap-3 rounded-xl px-3 py-3 transition-colors hover:bg-neutral-800/50 sm:grid-cols-[6.5rem_1fr_9rem_7rem]"
+                        >
+                          <div>
+                            <p className="font-mono text-sm font-medium text-white">
+                              {saleNo(s.sale_no)}
+                            </p>
+                            <p className="text-xs text-neutral-500">{formatShort(s.created_at)}</p>
+                          </div>
+                          <div className="min-w-0">
+                            <p className="truncate text-sm text-neutral-200">{sum.text}</p>
+                            {sum.type && <p className="text-xs text-neutral-500">{sum.type}</p>}
+                          </div>
+                          <p className="hidden truncate text-sm text-neutral-400 sm:block">
+                            {s.cashier_name ?? "—"}
+                          </p>
+                          <p className="text-right text-sm font-semibold tabular-nums text-white">
+                            {peso2.format(Number(s.total))}
+                          </p>
+                        </Link>
+                      </li>
+                    );
+                  })}
+                </ul>
+
+                {lastPage > 1 && (
+                  <nav
+                    aria-label="Pages"
+                    className="mt-4 flex items-center justify-between border-t border-neutral-800 px-3 pt-4"
+                  >
+                    {page > 1 ? (
+                      <Link
+                        href={href(range, page - 1)}
+                        className="inline-flex h-10 items-center gap-1 rounded-xl border border-neutral-700 px-3 text-sm font-medium text-neutral-200 transition hover:bg-neutral-800"
+                      >
+                        <ChevronLeft className="size-4" aria-hidden="true" />
+                        Newer
+                      </Link>
+                    ) : (
+                      <span />
+                    )}
+                    <p className="text-xs text-neutral-500">
+                      Page {page} of {lastPage}
+                    </p>
+                    {page < lastPage ? (
+                      <Link
+                        href={href(range, page + 1)}
+                        className="inline-flex h-10 items-center gap-1 rounded-xl border border-neutral-700 px-3 text-sm font-medium text-neutral-200 transition hover:bg-neutral-800"
+                      >
+                        Older
+                        <ChevronRight className="size-4" aria-hidden="true" />
+                      </Link>
+                    ) : (
+                      <span />
+                    )}
+                  </nav>
+                )}
+              </div>
+            )}
+          </div>
+        </section>
+      </div>
+    </SalesShell>
   );
 });

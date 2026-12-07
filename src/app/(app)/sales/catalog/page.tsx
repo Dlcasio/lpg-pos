@@ -3,12 +3,15 @@ import { ArrowLeft } from "lucide-react";
 import { requireRole } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
 import { streamed } from "@/components/streamed";
+import { SalesShell } from "@/components/sales/sales-shell";
 import {
   CatalogManager,
   type CatCategory,
   type CatCharge,
   type CatProduct,
 } from "@/app/(app)/sales/catalog/catalog-manager";
+
+const HEADING = "[font-family:var(--font-display)]";
 
 export default streamed(async function CatalogPage() {
   await requireRole(["owner"]);
@@ -37,26 +40,28 @@ export default streamed(async function CatalogPage() {
   }));
 
   return (
-    <div className="mx-auto max-w-4xl pb-10">
-      <div className="gp-fade-up">
-        <Link
-          href="/sales"
-          className="inline-flex items-center gap-1 text-sm text-neutral-500 transition hover:text-neutral-800"
-        >
-          <ArrowLeft className="size-4" aria-hidden="true" />
-          Sales
-        </Link>
-        <h1 className="mt-2 text-2xl font-semibold tracking-tight text-neutral-900 sm:text-3xl">
-          Catalog
-        </h1>
-        <p className="mt-1 text-sm text-neutral-500">
-          Manage categories, products and extra charges like delivery.
-        </p>
-      </div>
+    <SalesShell>
+      <div className="mx-auto w-full max-w-5xl pb-4">
+        <div className="gp-fade-up">
+          <Link
+            href="/sales"
+            className="inline-flex items-center gap-1.5 text-sm text-neutral-400 transition hover:text-white"
+          >
+            <ArrowLeft className="size-4" aria-hidden="true" />
+            Sales
+          </Link>
+          <h1 className={`${HEADING} mt-3 text-2xl font-semibold tracking-tight text-white sm:text-3xl`}>
+            Catalog
+          </h1>
+          <p className="mt-1 text-sm text-neutral-400">
+            Manage categories, products and extra charges like delivery.
+          </p>
+        </div>
 
-      <div className="mt-6">
-        <CatalogManager categories={categories} products={products} charges={charges} />
+        <div className="mt-6">
+          <CatalogManager categories={categories} products={products} charges={charges} />
+        </div>
       </div>
-    </div>
+    </SalesShell>
   );
 });

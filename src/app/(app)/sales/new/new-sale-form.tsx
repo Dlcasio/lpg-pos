@@ -5,11 +5,15 @@ import {
   AlertCircle,
   Check,
   Loader2,
+  MapPin,
   Minus,
+  Phone,
   Plus,
   Search,
   ShoppingCart,
   Trash2,
+  User,
+  X,
 } from "lucide-react";
 import { createSale, type CreateSaleState } from "@/app/(app)/sales/actions";
 import {
@@ -27,6 +31,13 @@ import {
 } from "@/lib/sales";
 import { peso2 } from "@/lib/format";
 
+export type SaleCustomer = {
+  id: string;
+  name: string;
+  phone: string | null;
+  address: string | null;
+};
+
 type ProductLine = {
   kind: "product";
   productId: string;
@@ -37,9 +48,19 @@ type ProductLine = {
 type ChargeLine = { kind: "charge"; chargeId: string; amount: string };
 type Line = ProductLine | ChargeLine;
 
+const HEADING = "[font-family:var(--font-display)]";
+const SCROLL = "[scrollbar-width:thin] [scrollbar-color:#404040_transparent]";
 const ceilTo = (n: number, step: number) => Math.ceil(n / step) * step;
+const cleanPhone = (raw: string) => {
+  const t = raw.trim();
+  return (t.startsWith("+") ? "+" : "") + t.replace(/\D/g, "");
+};
+
 const INPUT =
-  "h-10 w-full rounded-xl border border-neutral-200 bg-white px-3 text-sm outline-none transition placeholder:text-neutral-400 focus:border-orange-400 focus:ring-4 focus:ring-orange-100";
+  "h-11 w-full rounded-xl border border-neutral-800 bg-neutral-900 px-3 text-sm text-neutral-100 outline-none transition placeholder:text-neutral-500 focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20 [color-scheme:dark]";
+const SELECT =
+  "h-10 w-full rounded-lg border border-neutral-800 bg-neutral-900 px-2 text-sm text-neutral-100 outline-none transition focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20 [color-scheme:dark]";
+const LABEL = "mb-1.5 block text-xs font-medium text-neutral-400";
 
 const MODES = [
   ["purchase", "New purchase", "Cylinder with gas + deposit"],
@@ -50,10 +71,12 @@ export function NewSaleForm({
   products,
   categories,
   charges,
+  customers,
 }: {
   products: Product[];
   categories: Category[];
   charges: Charge[];
+  customers: SaleCustomer[];
 }) {
   const [mode, setMode] = useState<SaleMode>("purchase");
   const [lines, setLines] = useState<Line[]>([]);
@@ -61,6 +84,14 @@ export function NewSaleForm({
   const [note, setNote] = useState("");
   const [cat, setCat] = useState("all");
   const [query, setQuery] = useState("");
+
+  // Customer (optional)
+  const [picked, setPicked] = useState<SaleCustomer | null>(null);
+  const [cName, setCName] = useState("");
+  const [cPhone, setCPhone] = useState("");
+  const [cAddress, setCAddress] = useState("");
+  const [suggestOpen, setSuggestOpen] = useState(false);
+
   const [state, formAction, pending] = useActionState<CreateSaleState, FormData>(
     createSale,
     { error: null },
@@ -69,7 +100,47 @@ export function NewSaleForm({
   const byId = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
   const chargeById = useMemo(() => new Map(charges.map((c) => [c.id, c])), [charges]);
 
-  // Category tabs: only active categories that have products, plus "Other".
+  /* ---------- customer ---------- */
+  const matches = useMemo(() => {
+    const qn = cName.trim().toLowerCase();
+    const qp = cPhone.replace(/\D/g, "");
+    if (!qn && qp.length < 3) return [];
+    return customers
+      .filter(
+        (c) =>
+          (qn && c.name.toLowerCase().includes(qn)) ||
+          (qp.length >= 3 && (c.phone ?? "").replace(/\D/g, "").includes(qp)),
+      )
+      .slice(0, 5);
+  }, [customers, cName, cPhone]);
+
+  const anyCustomerInput =
+    cName.trim() !== "" || cPhone.trim() !== "" || cAddress.trim() !== "";
+
+  const customerError: string | null = picked
+    ? null
+    : anyCustomerInput && cName.trim() === ""
+      ? "Enter the customer's name to save them."
+      : cPhone.trim() !== "" && !/^\+?\d{5,19}$/.test(cleanPhone(cPhone))
+        ? "Enter a valid phone number."
+        : null;
+
+  function pickCustomer(c: SaleCustomer) {
+    setPicked(c);
+    setCName("");
+    setCPhone("");
+    setCAddress("");
+    setSuggestOpen(false);
+  }
+
+  function clearCustomer() {
+    setPicked(null);
+    setCName("");
+    setCPhone("");
+    setCAddress("");
+  }
+
+  /* ---------- products ---------- */
   const activeCats = new Set(categories.map((c) => c.id));
   const catOf = (p: Product) =>
     p.category_id && activeCats.has(p.category_id) ? p.category_id : "other";
@@ -180,9 +251,9 @@ export function NewSaleForm({
   }
 
   function setChargeAmount(idx: number, value: string) {
-    const clean = value.replace(/[^0-9.]/g, "");
+    const cleaned = value.replace(/[^0-9.]/g, "");
     setLines((prev) =>
-      prev.map((l, i) => (i === idx && l.kind === "charge" ? { ...l, amount: clean } : l)),
+      prev.map((l, i) => (i === idx && l.kind === "charge" ? { ...l, amount: cleaned } : l)),
     );
   }
 
@@ -225,6 +296,7 @@ export function NewSaleForm({
     exchangesValid &&
     overStock.size === 0 &&
     enough &&
+    !customerError &&
     !pending;
 
   const suggestions = Array.from(
@@ -234,6 +306,12 @@ export function NewSaleForm({
     .slice(0, 4);
 
   const itemCount = lines.reduce((s, l) => s + (l.kind === "product" ? l.quantity : 1), 0);
+
+  const customerPayload = picked
+    ? { id: picked.id }
+    : cName.trim()
+      ? { name: cName.trim(), phone: cPhone.trim(), address: cAddress.trim() }
+      : null;
 
   const payload = JSON.stringify({
     items: lines.map((l) =>
@@ -248,32 +326,190 @@ export function NewSaleForm({
     ),
     amountTendered: tenderedNum,
     note,
+    customer: customerPayload,
   });
 
   return (
-    <div className="grid gap-6 lg:grid-cols-[1fr_380px]">
-      {/* ---------- Products + extra charges ---------- */}
-      <section className="gp-fade-up">
+    <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-[minmax(0,1fr)_400px] lg:grid-rows-[minmax(0,1fr)]">
+      {/* ================= LEFT: customer + products ================= */}
+      <section className="flex min-h-0 flex-col gap-4">
+        {/* Customer */}
+        <div className="gp-fade-up shrink-0 rounded-2xl border border-neutral-800 bg-neutral-900/60 p-4">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 className={`${HEADING} text-sm font-semibold text-white`}>Customer</h2>
+              <p className="text-xs text-neutral-500">
+                Optional. New customers are saved to your customers list.
+              </p>
+            </div>
+            {(picked || anyCustomerInput) && (
+              <button
+                type="button"
+                onClick={clearCustomer}
+                className="inline-flex h-8 items-center gap-1 rounded-lg px-2.5 text-xs font-medium text-neutral-400 transition hover:bg-neutral-800 hover:text-white"
+              >
+                <X className="size-3.5" aria-hidden="true" />
+                Clear
+              </button>
+            )}
+          </div>
+
+          {picked ? (
+            <div className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-orange-500/25 bg-orange-500/10 px-4 py-3">
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-orange-500/20 text-sm font-semibold text-orange-300">
+                  {picked.name.charAt(0).toUpperCase()}
+                </span>
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold text-white">{picked.name}</p>
+                  <p className="truncate text-xs text-neutral-400">
+                    {[picked.phone, picked.address].filter(Boolean).join(" · ") ||
+                      "No details saved"}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={clearCustomer}
+                className="h-9 shrink-0 rounded-lg px-3 text-sm font-medium text-orange-300 transition hover:bg-orange-500/15"
+              >
+                Change
+              </button>
+            </div>
+          ) : (
+            <div className="relative mt-3">
+              <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-[1fr_1fr_1.4fr]">
+                <div>
+                  <label htmlFor="c-name" className={LABEL}>
+                    Name
+                  </label>
+                  <div className="relative">
+                    <User
+                      className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-neutral-500"
+                      aria-hidden="true"
+                    />
+                    <input
+                      id="c-name"
+                      value={cName}
+                      onChange={(e) => {
+                        setCName(e.target.value);
+                        setSuggestOpen(true);
+                      }}
+                      onFocus={() => setSuggestOpen(true)}
+                      onBlur={() => setSuggestOpen(false)}
+                      maxLength={80}
+                      autoComplete="off"
+                      placeholder="Customer name"
+                      className={`${INPUT} pl-9`}
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label htmlFor="c-phone" className={LABEL}>
+                    Phone
+                  </label>
+                  <div className="relative">
+                    <Phone
+                      className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-neutral-500"
+                      aria-hidden="true"
+                    />
+                    <input
+                      id="c-phone"
+                      type="tel"
+                      inputMode="tel"
+                      value={cPhone}
+                      onChange={(e) => {
+                        setCPhone(e.target.value);
+                        setSuggestOpen(true);
+                      }}
+                      onFocus={() => setSuggestOpen(true)}
+                      onBlur={() => setSuggestOpen(false)}
+                      maxLength={20}
+                      autoComplete="off"
+                      placeholder="09XX XXX XXXX"
+                      className={`${INPUT} pl-9`}
+                    />
+                  </div>
+                </div>
+                <div className="md:col-span-2 xl:col-span-1">
+                  <label htmlFor="c-address" className={LABEL}>
+                    Address
+                  </label>
+                  <div className="relative">
+                    <MapPin
+                      className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-neutral-500"
+                      aria-hidden="true"
+                    />
+                    <input
+                      id="c-address"
+                      value={cAddress}
+                      onChange={(e) => setCAddress(e.target.value)}
+                      maxLength={300}
+                      autoComplete="off"
+                      placeholder="Street, barangay, landmark"
+                      className={`${INPUT} pl-9`}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {suggestOpen && matches.length > 0 && (
+                <ul
+                  onMouseDown={(e) => e.preventDefault()}
+                  className="absolute left-0 right-0 top-full z-30 mt-1 overflow-hidden rounded-xl border border-neutral-700 bg-neutral-900 shadow-xl shadow-black/50"
+                >
+                  {matches.map((c) => (
+                    <li key={c.id}>
+                      <button
+                        type="button"
+                        onClick={() => pickCustomer(c)}
+                        className="flex w-full flex-col items-start px-4 py-2.5 text-left transition hover:bg-neutral-800"
+                      >
+                        <span className="text-sm font-medium text-neutral-100">{c.name}</span>
+                        <span className="text-xs text-neutral-500">
+                          {[c.phone, c.address].filter(Boolean).join(" · ") || "No details saved"}
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
+          {customerError && (
+            <p role="alert" className="mt-3 flex items-center gap-2 text-sm text-red-300">
+              <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
+              {customerError}
+            </p>
+          )}
+        </div>
+
         {/* Transaction type */}
-        <div className="mb-4 grid grid-cols-2 gap-1 rounded-2xl bg-neutral-100 p-1">
+        <div className="gp-fade-up grid shrink-0 grid-cols-2 gap-1 rounded-2xl border border-neutral-800 bg-neutral-900 p-1">
           {MODES.map(([key, title, sub]) => (
             <button
               key={key}
               type="button"
               onClick={() => setMode(key)}
               aria-pressed={mode === key}
-              className={`rounded-xl px-4 py-3 text-left transition ${
-                mode === key ? "bg-white shadow-sm" : "text-neutral-500 hover:text-neutral-800"
+              className={`rounded-xl px-4 py-2.5 text-left transition ${
+                mode === key
+                  ? "bg-orange-500 text-white shadow-lg shadow-orange-500/20"
+                  : "text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200"
               }`}
             >
-              <p className="text-sm font-semibold text-neutral-900">{title}</p>
-              <p className="text-xs text-neutral-500">{sub}</p>
+              <p className="text-sm font-semibold">{title}</p>
+              <p className={`text-xs ${mode === key ? "text-orange-100/80" : "text-neutral-500"}`}>
+                {sub}
+              </p>
             </button>
           ))}
         </div>
 
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex w-fit max-w-full flex-wrap gap-1 rounded-xl bg-neutral-100 p-1">
+        {/* Filters */}
+        <div className="flex shrink-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex w-fit max-w-full flex-wrap gap-1 rounded-xl border border-neutral-800 bg-neutral-900 p-1">
             {tabs.map((t) => (
               <button
                 key={t.id}
@@ -282,8 +518,8 @@ export function NewSaleForm({
                 aria-pressed={cat === t.id}
                 className={`rounded-lg px-3 py-1.5 text-sm font-medium transition ${
                   cat === t.id
-                    ? "bg-white text-neutral-900 shadow-sm"
-                    : "text-neutral-500 hover:text-neutral-800"
+                    ? "bg-neutral-700 text-white"
+                    : "text-neutral-400 hover:text-neutral-200"
                 }`}
               >
                 {t.label}
@@ -292,7 +528,7 @@ export function NewSaleForm({
           </div>
           <div className="relative w-full sm:w-64">
             <Search
-              className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-neutral-400"
+              className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-neutral-500"
               aria-hidden="true"
             />
             <input
@@ -305,267 +541,276 @@ export function NewSaleForm({
           </div>
         </div>
 
-        {visible.length === 0 ? (
-          <p className="mt-6 rounded-xl border border-dashed border-neutral-300 py-10 text-center text-sm text-neutral-500">
-            No products match.
-          </p>
-        ) : (
-          <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-            {visible.map((p) => {
-              const inCart = lines
-                .filter((l) => l.kind === "product" && l.productId === p.id)
-                .reduce((s, l) => s + (l.kind === "product" ? l.quantity : 0), 0);
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => addProduct(p)}
-                  className="gp-fade-up relative rounded-2xl border border-neutral-200 bg-white p-4 text-left transition duration-200 hover:-translate-y-0.5 hover:border-orange-300 hover:shadow-md active:scale-[0.99]"
-                >
-                  {inCart > 0 && (
-                    <span className="absolute right-3 top-3 flex size-6 items-center justify-center rounded-full bg-orange-600 text-xs font-semibold text-white">
-                      {inCart}
-                    </span>
-                  )}
-                  <p className="pr-8 text-sm font-semibold text-neutral-900">{p.name}</p>
-                  <p className="mt-1 text-lg font-semibold tabular-nums text-neutral-900">
-                    {peso2.format(p.price)}
-                  </p>
-                  <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-neutral-500">
-                    <span>
-                      {p.kind === "cylinder"
-                        ? `${p.stock_full} full · ${p.stock_empty} empty`
-                        : `${p.stock_full} in stock`}
-                    </span>
-                    {p.stock_full === 0 && (
-                      <span className="rounded-full bg-amber-50 px-2 py-0.5 font-medium text-amber-700">
-                        Out of stock
-                      </span>
-                    )}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        {charges.length > 0 && (
-          <div className="mt-6 rounded-2xl border border-neutral-200 bg-white p-4">
-            <h3 className="text-sm font-semibold text-neutral-900">Extra charges</h3>
-            <p className="mt-0.5 text-xs text-neutral-500">
-              Add to this sale. You can change the amount in the cart.
+        {/* Product grid (scrolls inside this area) */}
+        <div className={`min-h-0 flex-1 overflow-y-auto pr-1 ${SCROLL}`}>
+          {visible.length === 0 ? (
+            <p className="rounded-xl border border-dashed border-neutral-700 py-10 text-center text-sm text-neutral-500">
+              No products match.
             </p>
-            <div className="mt-3 flex flex-wrap gap-2">
-              {charges.map((c) => {
-                const added = lines.some((l) => l.kind === "charge" && l.chargeId === c.id);
+          ) : (
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+              {visible.map((p) => {
+                const inCart = lines
+                  .filter((l) => l.kind === "product" && l.productId === p.id)
+                  .reduce((s, l) => s + (l.kind === "product" ? l.quantity : 0), 0);
                 return (
                   <button
-                    key={c.id}
+                    key={p.id}
                     type="button"
-                    onClick={() => addCharge(c)}
-                    disabled={added}
-                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-sm font-medium transition ${
-                      added
-                        ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                        : "border-neutral-200 text-neutral-700 hover:border-orange-300 hover:bg-orange-50"
+                    onClick={() => addProduct(p)}
+                    className={`relative rounded-2xl border p-4 text-left transition duration-200 hover:-translate-y-0.5 active:scale-[0.99] ${
+                      inCart > 0
+                        ? "border-orange-500/60 bg-orange-500/10"
+                        : "border-neutral-800 bg-neutral-900/60 hover:border-orange-500/40 hover:bg-neutral-900"
                     }`}
                   >
-                    {added ? (
-                      <Check className="size-4" aria-hidden="true" />
-                    ) : (
-                      <Plus className="size-4" aria-hidden="true" />
+                    {inCart > 0 && (
+                      <span className="absolute right-3 top-3 flex size-6 items-center justify-center rounded-full bg-orange-500 text-xs font-bold text-white">
+                        {inCart}
+                      </span>
                     )}
-                    {c.name}
-                    <span className="tabular-nums text-neutral-400">
-                      {peso2.format(c.default_price)}
-                    </span>
+                    <p className="pr-8 text-sm font-semibold text-neutral-100">{p.name}</p>
+                    <p className={`${HEADING} mt-1 text-xl font-semibold tabular-nums text-white`}>
+                      {peso2.format(p.price)}
+                    </p>
+                    <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-neutral-500">
+                      <span>
+                        {p.kind === "cylinder"
+                          ? `${p.stock_full} full · ${p.stock_empty} empty`
+                          : `${p.stock_full} in stock`}
+                      </span>
+                      {p.stock_full === 0 && (
+                        <span className="rounded-full bg-amber-500/15 px-2 py-0.5 font-medium text-amber-300">
+                          Out of stock
+                        </span>
+                      )}
+                    </div>
                   </button>
                 );
               })}
             </div>
-          </div>
-        )}
+          )}
+
+          {charges.length > 0 && (
+            <div className="mt-5 rounded-2xl border border-neutral-800 bg-neutral-900/60 p-4">
+              <h3 className={`${HEADING} text-sm font-semibold text-white`}>Extra charges</h3>
+              <p className="mt-0.5 text-xs text-neutral-500">
+                Add to this sale. You can change the amount in the cart.
+              </p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {charges.map((c) => {
+                  const added = lines.some((l) => l.kind === "charge" && l.chargeId === c.id);
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => addCharge(c)}
+                      disabled={added}
+                      className={`inline-flex min-h-10 items-center gap-1.5 rounded-xl border px-3 text-sm font-medium transition ${
+                        added
+                          ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                          : "border-neutral-700 text-neutral-300 hover:border-orange-500/50 hover:bg-orange-500/10 hover:text-orange-200"
+                      }`}
+                    >
+                      {added ? (
+                        <Check className="size-4" aria-hidden="true" />
+                      ) : (
+                        <Plus className="size-4" aria-hidden="true" />
+                      )}
+                      {c.name}
+                      <span className="tabular-nums text-neutral-500">
+                        {peso2.format(c.default_price)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
       </section>
 
-      {/* ---------- Cart + payment ---------- */}
+      {/* ================= RIGHT: cart + payment ================= */}
       <form
         action={formAction}
-        className="gp-fade-up h-fit rounded-2xl border border-neutral-200 bg-white p-5 shadow-sm lg:sticky lg:top-6"
+        className="gp-fade-up flex min-h-0 flex-col rounded-2xl border border-neutral-800 bg-neutral-900/60"
       >
         <input type="hidden" name="payload" value={payload} />
 
-        <div className="flex items-center justify-between">
-          <h2 className="text-base font-semibold tracking-tight text-neutral-900">
-            Current sale
-          </h2>
+        <div className="flex shrink-0 items-center justify-between px-5 pt-5">
+          <h2 className={`${HEADING} text-lg font-semibold text-white`}>Current sale</h2>
           {itemCount > 0 && (
-            <span className="rounded-full bg-orange-50 px-2.5 py-0.5 text-xs font-medium text-orange-700">
+            <span className="rounded-full bg-orange-500/15 px-2.5 py-0.5 text-xs font-semibold text-orange-300">
               {itemCount} {itemCount === 1 ? "item" : "items"}
             </span>
           )}
         </div>
 
-        {lines.length === 0 ? (
-          <div className="flex flex-col items-center py-10 text-center">
-            <div className="flex size-11 items-center justify-center rounded-full bg-neutral-100 text-neutral-400">
-              <ShoppingCart className="size-5" aria-hidden="true" />
+        <div className={`min-h-0 flex-1 overflow-y-auto px-5 py-3 ${SCROLL}`}>
+          {lines.length === 0 ? (
+            <div className="flex h-full min-h-40 flex-col items-center justify-center text-center">
+              <div className="flex size-12 items-center justify-center rounded-2xl bg-neutral-800 text-neutral-500">
+                <ShoppingCart className="size-6" aria-hidden="true" />
+              </div>
+              <p className="mt-3 text-sm font-medium text-neutral-300">No items yet</p>
+              <p className="text-xs text-neutral-500">Tap a product to add it</p>
             </div>
-            <p className="mt-3 text-sm text-neutral-500">Tap a product to add it</p>
-          </div>
-        ) : (
-          <ul className="mt-3 divide-y divide-neutral-100">
-            {lines.map((l, idx) => {
-              if (l.kind === "charge") {
-                const c = chargeById.get(l.chargeId);
-                if (!c) return null;
-                return (
-                  <li key={`c:${l.chargeId}`} className="gp-fade-up py-3">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <p className="text-sm font-medium text-neutral-900">{c.name}</p>
-                        <p className="text-xs text-neutral-400">Extra charge</p>
+          ) : (
+            <ul className="divide-y divide-neutral-800">
+              {lines.map((l, idx) => {
+                if (l.kind === "charge") {
+                  const c = chargeById.get(l.chargeId);
+                  if (!c) return null;
+                  return (
+                    <li key={`c:${l.chargeId}`} className="py-3.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <p className="text-sm font-semibold text-neutral-100">{c.name}</p>
+                          <p className="text-xs text-neutral-500">Extra charge</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => removeLine(idx)}
+                          aria-label={`Remove ${c.name}`}
+                          className="rounded-md p-1.5 text-neutral-500 transition hover:bg-red-500/10 hover:text-red-400"
+                        >
+                          <Trash2 className="size-4" aria-hidden="true" />
+                        </button>
                       </div>
+                      <div className="relative mt-2">
+                        <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-neutral-500">
+                          ₱
+                        </span>
+                        <input
+                          inputMode="decimal"
+                          value={l.amount}
+                          onChange={(e) => setChargeAmount(idx, e.target.value)}
+                          aria-label={`${c.name} amount`}
+                          className={`${INPUT} h-10 pl-7 tabular-nums`}
+                        />
+                      </div>
+                    </li>
+                  );
+                }
+
+                const p = byId.get(l.productId);
+                if (!p) return null;
+                const over = overStock.has(p.id) && consumesStock(l.saleType);
+                return (
+                  <li
+                    key={`p:${l.productId}:${l.saleType}:${l.returnedProductId ?? ""}`}
+                    className="py-3.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="text-sm font-semibold text-neutral-100">{p.name}</p>
                       <button
                         type="button"
                         onClick={() => removeLine(idx)}
-                        aria-label={`Remove ${c.name}`}
-                        className="rounded-md p-1 text-neutral-400 transition hover:bg-red-50 hover:text-red-600"
+                        aria-label={`Remove ${p.name}`}
+                        className="rounded-md p-1.5 text-neutral-500 transition hover:bg-red-500/10 hover:text-red-400"
                       >
                         <Trash2 className="size-4" aria-hidden="true" />
                       </button>
                     </div>
-                    <div className="relative mt-2">
-                      <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-neutral-400">
-                        ₱
-                      </span>
-                      <input
-                        inputMode="decimal"
-                        value={l.amount}
-                        onChange={(e) => setChargeAmount(idx, e.target.value)}
-                        aria-label={`${c.name} amount`}
-                        className={`${INPUT} h-9 pl-7 tabular-nums`}
-                      />
+
+                    {p.kind === "cylinder" ? (
+                      <select
+                        value={l.saleType}
+                        onChange={(e) => changeType(idx, e.target.value as ProductSaleType)}
+                        aria-label={`Sale type for ${p.name}`}
+                        className={`${SELECT} mt-2`}
+                      >
+                        {CYLINDER_TYPES.map((t) => (
+                          <option key={t} value={t}>
+                            {SALE_TYPE_LABEL[t]}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <p className="mt-1 text-xs text-neutral-500">Accessory</p>
+                    )}
+
+                    {l.saleType === "exchange" && (
+                      <div className="mt-2">
+                        <label className="text-xs font-medium text-neutral-400">
+                          Empty received
+                        </label>
+                        <select
+                          value={l.returnedProductId ?? p.id}
+                          onChange={(e) => setReturned(idx, e.target.value)}
+                          aria-label={`Empty cylinder returned for ${p.name}`}
+                          className={`${SELECT} mt-1`}
+                        >
+                          {products
+                            .filter((x) => x.kind === "cylinder" && canExchange(p, x))
+                            .map((x) => (
+                              <option key={x.id} value={x.id}>
+                                {x.name}
+                              </option>
+                            ))}
+                        </select>
+                      </div>
+                    )}
+
+                    {l.saleType === "new" && p.deposit > 0 && (
+                      <p className="mt-1.5 text-xs text-neutral-500">
+                        Includes {peso2.format(p.deposit)} deposit each
+                      </p>
+                    )}
+                    {over && (
+                      <p className="mt-1.5 flex items-center gap-1 text-xs font-medium text-red-400">
+                        <AlertCircle className="size-3.5" aria-hidden="true" />
+                        Only {p.stock_full} in stock
+                      </p>
+                    )}
+
+                    <div className="mt-2.5 flex items-center justify-between">
+                      <div className="inline-flex items-center rounded-lg border border-neutral-700">
+                        <button
+                          type="button"
+                          onClick={() => setQty(idx, l.quantity - 1)}
+                          aria-label="Decrease quantity"
+                          className="flex size-9 items-center justify-center text-neutral-300 transition hover:bg-neutral-800"
+                        >
+                          <Minus className="size-3.5" aria-hidden="true" />
+                        </button>
+                        <span className="w-8 text-center text-sm font-semibold tabular-nums text-white">
+                          {l.quantity}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setQty(idx, l.quantity + 1)}
+                          aria-label="Increase quantity"
+                          className="flex size-9 items-center justify-center text-neutral-300 transition hover:bg-neutral-800"
+                        >
+                          <Plus className="size-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                      <p className="text-sm font-semibold tabular-nums text-white">
+                        {peso2.format(lineTotal(p, l.saleType, l.quantity))}
+                      </p>
                     </div>
                   </li>
                 );
-              }
+              })}
+            </ul>
+          )}
+        </div>
 
-              const p = byId.get(l.productId);
-              if (!p) return null;
-              const over = overStock.has(p.id) && consumesStock(l.saleType);
-              return (
-                <li
-                  key={`p:${l.productId}:${l.saleType}:${l.returnedProductId ?? ""}`}
-                  className="gp-fade-up py-3"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <p className="text-sm font-medium text-neutral-900">{p.name}</p>
-                    <button
-                      type="button"
-                      onClick={() => removeLine(idx)}
-                      aria-label={`Remove ${p.name}`}
-                      className="rounded-md p-1 text-neutral-400 transition hover:bg-red-50 hover:text-red-600"
-                    >
-                      <Trash2 className="size-4" aria-hidden="true" />
-                    </button>
-                  </div>
-
-                  {p.kind === "cylinder" ? (
-                    <select
-                      value={l.saleType}
-                      onChange={(e) => changeType(idx, e.target.value as ProductSaleType)}
-                      aria-label={`Sale type for ${p.name}`}
-                      className="mt-2 h-9 w-full rounded-lg border border-neutral-200 bg-white px-2 text-sm outline-none focus:border-orange-400 focus:ring-4 focus:ring-orange-100"
-                    >
-                      {CYLINDER_TYPES.map((t) => (
-                        <option key={t} value={t}>
-                          {SALE_TYPE_LABEL[t]}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <p className="mt-1 text-xs text-neutral-400">Accessory</p>
-                  )}
-
-                  {l.saleType === "exchange" && (
-                    <div className="mt-2">
-                      <label className="text-xs font-medium text-neutral-500">
-                        Empty received
-                      </label>
-                      <select
-                        value={l.returnedProductId ?? p.id}
-                        onChange={(e) => setReturned(idx, e.target.value)}
-                        aria-label={`Empty cylinder returned for ${p.name}`}
-                        className="mt-1 h-9 w-full rounded-lg border border-neutral-200 bg-white px-2 text-sm outline-none focus:border-orange-400 focus:ring-4 focus:ring-orange-100"
-                      >
-                        {products
-                          .filter((x) => x.kind === "cylinder" && canExchange(p, x))
-                          .map((x) => (
-                            <option key={x.id} value={x.id}>
-                              {x.name}
-                            </option>
-                          ))}
-                      </select>
-                    </div>
-                  )}
-
-                  {l.saleType === "new" && p.deposit > 0 && (
-                    <p className="mt-1.5 text-xs text-neutral-500">
-                      Includes {peso2.format(p.deposit)} deposit each
-                    </p>
-                  )}
-                  {over && (
-                    <p className="mt-1.5 flex items-center gap-1 text-xs font-medium text-red-600">
-                      <AlertCircle className="size-3.5" aria-hidden="true" />
-                      Only {p.stock_full} in stock
-                    </p>
-                  )}
-
-                  <div className="mt-2 flex items-center justify-between">
-                    <div className="inline-flex items-center rounded-lg border border-neutral-200">
-                      <button
-                        type="button"
-                        onClick={() => setQty(idx, l.quantity - 1)}
-                        aria-label="Decrease quantity"
-                        className="flex size-8 items-center justify-center text-neutral-600 transition hover:bg-neutral-50"
-                      >
-                        <Minus className="size-3.5" aria-hidden="true" />
-                      </button>
-                      <span className="w-8 text-center text-sm font-medium tabular-nums">
-                        {l.quantity}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setQty(idx, l.quantity + 1)}
-                        aria-label="Increase quantity"
-                        className="flex size-8 items-center justify-center text-neutral-600 transition hover:bg-neutral-50"
-                      >
-                        <Plus className="size-3.5" aria-hidden="true" />
-                      </button>
-                    </div>
-                    <p className="text-sm font-semibold tabular-nums text-neutral-900">
-                      {peso2.format(lineTotal(p, l.saleType, l.quantity))}
-                    </p>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-
-        <div className="mt-2 border-t border-dashed border-neutral-200 pt-4">
+        {/* Payment (always visible) */}
+        <div className="shrink-0 border-t border-neutral-800 px-5 pb-5 pt-4">
           <div className="flex items-baseline justify-between">
-            <span className="text-sm font-medium text-neutral-500">Total</span>
-            <span className="text-2xl font-semibold tracking-tight tabular-nums text-neutral-900">
+            <span className="text-sm font-medium text-neutral-400">Total</span>
+            <span className={`${HEADING} text-3xl font-semibold tracking-tight tabular-nums text-white`}>
               {peso2.format(total)}
             </span>
           </div>
 
-          <label className="mt-4 block text-sm font-medium text-neutral-700" htmlFor="tendered">
+          <label className="mt-4 block text-sm font-medium text-neutral-300" htmlFor="tendered">
             Cash received
           </label>
           <div className="relative mt-1.5">
-            <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-neutral-400">
+            <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-neutral-500">
               ₱
             </span>
             <input
@@ -575,7 +820,7 @@ export function NewSaleForm({
               value={tendered}
               onChange={(e) => setTendered(e.target.value.replace(/[^0-9.]/g, ""))}
               placeholder="0.00"
-              className={`${INPUT} h-11 pl-7 text-base tabular-nums`}
+              className={`${INPUT} h-12 pl-7 text-lg tabular-nums`}
             />
           </div>
 
@@ -586,7 +831,7 @@ export function NewSaleForm({
                   key={v}
                   type="button"
                   onClick={() => setTendered(String(v))}
-                  className="rounded-lg border border-neutral-200 px-2.5 py-1 text-xs font-medium tabular-nums text-neutral-700 transition hover:border-orange-300 hover:bg-orange-50"
+                  className="rounded-lg border border-neutral-700 px-3 py-1.5 text-xs font-medium tabular-nums text-neutral-300 transition hover:border-orange-500/50 hover:bg-orange-500/10 hover:text-orange-200"
                 >
                   {v === total ? "Exact" : peso2.format(v).replace(".00", "")}
                 </button>
@@ -596,8 +841,10 @@ export function NewSaleForm({
 
           {tendered !== "" && total > 0 && (
             <div
-              className={`mt-3 flex items-center justify-between rounded-xl px-3 py-2.5 text-sm font-medium ${
-                enough ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-700"
+              className={`mt-3 flex items-center justify-between rounded-xl border px-3 py-2.5 text-sm font-medium ${
+                enough
+                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                  : "border-red-500/30 bg-red-500/10 text-red-300"
               }`}
             >
               <span>{enough ? "Change due" : "Short by"}</span>
@@ -617,7 +864,7 @@ export function NewSaleForm({
           {state.error && (
             <p
               role="alert"
-              className="mt-3 flex items-start gap-2 rounded-xl bg-red-50 px-3 py-2.5 text-sm text-red-700"
+              className="mt-3 flex items-start gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2.5 text-sm text-red-300"
             >
               <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
               {state.error}
@@ -627,7 +874,7 @@ export function NewSaleForm({
           <button
             type="submit"
             disabled={!canSubmit}
-            className="mt-4 inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-orange-600 text-sm font-semibold text-white shadow-sm shadow-orange-600/20 transition hover:bg-orange-700 active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-neutral-200 disabled:text-neutral-400 disabled:shadow-none"
+            className="mt-4 inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-orange-500 text-base font-semibold text-white shadow-lg shadow-orange-500/20 transition hover:bg-orange-400 active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-neutral-800 disabled:text-neutral-500 disabled:shadow-none"
           >
             {pending ? (
               <>
