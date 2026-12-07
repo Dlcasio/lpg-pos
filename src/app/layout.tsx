@@ -26,11 +26,6 @@ export const metadata: Metadata = {
     template: "%s | AJR - LPG TRADING",
   },
   description: "AJR - LPG TRADING Point of Sale",
-  icons: {
-    icon: "/logo.png",
-    shortcut: "/logo.png",
-    apple: "/logo.png",
-  },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
