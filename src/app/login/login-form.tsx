@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState } from "react";
-import { Flame } from "lucide-react";
+import Image from "next/image";
 import { Button } from "@/components/ui/button";
 import { signIn, type LoginState } from "./actions";
 
@@ -18,11 +18,16 @@ export default function LoginForm() {
   return (
     <div className="w-full max-w-sm rounded-2xl border border-neutral-200 bg-white p-8">
       <div className="flex flex-col items-center text-center">
-        <div className="flex size-12 items-center justify-center rounded-xl bg-orange-600 text-white">
-          <Flame className="size-6" aria-hidden="true" />
-        </div>
-        <h1 className="mt-5 text-2xl font-semibold tracking-tight">
-          Welcome back
+        <Image
+          src="/logo.png"
+          alt="AJR - LPG TRADING logo"
+          width={112}
+          height={112}
+          priority
+          className="size-28 object-contain"
+        />
+        <h1 className="mt-4 text-2xl font-semibold tracking-tight">
+          AJR - LPG TRADING
         </h1>
         <p className="mt-1 text-sm text-neutral-500">
           Sign in to manage your store
