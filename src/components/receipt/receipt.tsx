@@ -28,6 +28,13 @@ const CSS = `
 `;
 
 export function Receipt({ sale }: { sale: SaleFull }) {
+  const other = sale.payments.filter((p) => p.method !== "cash");
+  const cash = Number(sale.amount_tendered);
+  const credit = Number(sale.credit_amount);
+  // Older sales have no payment records; their method is on the sale itself.
+  const cashLabel = sale.payments.length === 0 && sale.payment_method === "gcash" ? "GCash" : "Cash";
+  const borrowed = sale.tank_loans.filter((t) => t.quantity > 0);
+
   return (
     <>
       <style dangerouslySetInnerHTML={{ __html: CSS }} />
@@ -42,6 +49,9 @@ export function Receipt({ sale }: { sale: SaleFull }) {
         <div className="row"><span>Date</span><span>{formatDateTime(sale.created_at)}</span></div>
         {sale.cashier_name && (
           <div className="row"><span>Cashier</span><span>{sale.cashier_name}</span></div>
+        )}
+        {sale.customers && (
+          <div className="row"><span>Customer</span><span>{sale.customers.name}</span></div>
         )}
         <div className="hr" />
 
@@ -64,8 +74,48 @@ export function Receipt({ sale }: { sale: SaleFull }) {
 
         <div className="hr" />
         <div className="row total"><span>TOTAL</span><span>{peso2.format(Number(sale.total))}</span></div>
-        <div className="row"><span>Cash</span><span>{peso2.format(Number(sale.amount_tendered))}</span></div>
-        <div className="row"><span>Change</span><span>{peso2.format(Number(sale.change_given))}</span></div>
+        {other.map((p) => (
+          <div key={p.id}>
+            <div className="row">
+              <span>{p.method === "gcash" ? "GCash" : "Cheque"}</span>
+              <span>{peso2.format(Number(p.amount))}</span>
+            </div>
+            {p.method === "gcash" && p.reference && <div className="sm">Ref: {p.reference}</div>}
+            {p.method === "cheque" && (
+              <div className="sm">
+                {p.bank} #{p.cheque_no}
+                {p.cheque_status === "bounced" ? " (BOUNCED)" : ""}
+              </div>
+            )}
+          </div>
+        ))}
+        {cash > 0 && (
+          <>
+            <div className="row"><span>{cashLabel}</span><span>{peso2.format(cash)}</span></div>
+            <div className="row"><span>Change</span><span>{peso2.format(Number(sale.change_given))}</span></div>
+          </>
+        )}
+        {credit > 0 && (
+          <div className="row b"><span>UTANG (A/R)</span><span>{peso2.format(credit)}</span></div>
+        )}
+
+        {borrowed.length > 0 && (
+          <>
+            <div className="hr" />
+            {borrowed.map((t) => (
+              <div className="row" key={t.id}>
+                <span>Borrowed tank {Number(t.size_kg)}kg</span>
+                <span>x {t.quantity}</span>
+              </div>
+            ))}
+          </>
+        )}
+
+        {(credit > 0 || borrowed.length > 0) && (
+          <div className="sm" style={{ marginTop: 22 }}>
+            <div style={{ borderTop: "1px solid #000" }} className="c">Customer signature</div>
+          </div>
+        )}
 
         {sale.note && (
           <>

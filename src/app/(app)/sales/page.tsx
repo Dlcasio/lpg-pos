@@ -30,6 +30,13 @@ type SaleRow = {
   total: number;
   created_at: string;
   sale_items: Item[];
+  payment_method: string;
+  credit_amount: number;
+  customers: { name: string; phone: string | null; address: string | null } | null;
+};
+
+const PAID: Record<string, string> = {
+  cash: "Cash", gcash: "GCash", cheque: "Cheque", credit: "Utang", split: "Split",
 };
 type Summary = {
   sale_count: number;
@@ -148,7 +155,7 @@ export default streamed(async function SalesPage({
   let listQuery = supabase
     .from("sales")
     .select(
-      "id, sale_no, cashier_name, total, created_at, sale_items(product_name, quantity, sale_type)",
+      "id, sale_no, cashier_name, total, created_at, sale_items(product_name, quantity, sale_type), payment_method, credit_amount, customers(name, phone, address)",
       { count: "exact" },
     )
     .order("created_at", { ascending: false })
@@ -160,7 +167,16 @@ export default streamed(async function SalesPage({
     } else {
       // Escape LIKE wildcards so "%" and "_" are searched literally.
       const safe = q.replace(/[\\%_]/g, "\\$&");
-      listQuery = listQuery.ilike("cashier_name", `%${safe}%`);
+      // Customer name or phone, or cashier name.
+      const [byName, byPhone] = await Promise.all([
+        supabase.from("customers").select("id").ilike("name", `%${safe}%`).limit(100),
+        supabase.from("customers").select("id").ilike("phone", `%${safe}%`).limit(100),
+      ]);
+      const ids = [...new Set([...(byName.data ?? []), ...(byPhone.data ?? [])].map((c) => c.id))];
+      const cashier = q.replace(/["\\%_*]/g, "");
+      listQuery = ids.length
+        ? listQuery.or(`customer_id.in.(${ids.join(",")}),cashier_name.ilike."%${cashier}%"`)
+        : listQuery.ilike("cashier_name", `%${safe}%`);
     }
   }
 
@@ -203,7 +219,7 @@ export default streamed(async function SalesPage({
               Sales
             </h1>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {ctx.profile.role === "owner" && (
               <Link
                 href="/sales/catalog"
@@ -213,6 +229,18 @@ export default streamed(async function SalesPage({
                 Catalog
               </Link>
             )}
+            {[
+              ["/sales/accounts", "Utang & tanks"],
+              ["/sales/report", "Daily report"],
+            ].map(([to, label]) => (
+              <Link
+                key={to}
+                href={to}
+                className="inline-flex h-11 items-center rounded-xl border border-neutral-800 bg-neutral-900 px-4 text-sm font-medium text-neutral-200 transition hover:border-neutral-700 hover:bg-neutral-800"
+              >
+                {label}
+              </Link>
+            ))}
             <Link
               href="/sales/new"
               className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-orange-500 px-5 text-sm font-semibold text-white shadow-lg shadow-orange-500/20 transition hover:bg-orange-400 active:scale-[0.98]"
@@ -238,7 +266,7 @@ export default streamed(async function SalesPage({
             label="Sales"
             icon={Banknote}
             tone="orange"
-            hint={`Cash collected ${peso2.format(cashTotal)} incl. deposits`}
+            hint={`Billed ${peso2.format(cashTotal)} incl. deposits and utang`}
             delay={60}
           >
             <CountUp value={salesAmount} prefix="₱" />
@@ -305,7 +333,7 @@ export default streamed(async function SalesPage({
             <input
               name="q"
               defaultValue={q}
-              placeholder="Search sale # or cashier"
+              placeholder="Search sale #, customer or cashier"
               aria-label="Search sales"
               className="h-11 w-full rounded-xl border border-neutral-800 bg-neutral-900 pl-9 pr-3 text-sm text-neutral-100 outline-none transition placeholder:text-neutral-500 focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20"
             />
@@ -364,8 +392,9 @@ export default streamed(async function SalesPage({
               </div>
             ) : (
               <div className="-mx-2">
-                <div className="hidden grid-cols-[6.5rem_1fr_9rem_7rem] gap-3 px-3 pb-2 text-[11px] font-semibold uppercase tracking-wider text-neutral-500 sm:grid">
+                <div className="hidden grid-cols-[6.5rem_1fr_1fr_8rem_7rem] gap-3 px-3 pb-2 text-[11px] font-semibold uppercase tracking-wider text-neutral-500 sm:grid">
                   <span>Sale</span>
+                  <span>Customer</span>
                   <span>Items</span>
                   <span>Cashier</span>
                   <span className="text-right">Total</span>
@@ -377,13 +406,21 @@ export default streamed(async function SalesPage({
                       <li key={s.id} className="gp-fade-up" style={d(Math.min(i, 10) * 40)}>
                         <Link
                           href={`/sales/${s.id}`}
-                          className="grid grid-cols-[5.5rem_1fr_auto] items-center gap-3 rounded-xl px-3 py-3 transition-colors hover:bg-neutral-800/50 sm:grid-cols-[6.5rem_1fr_9rem_7rem]"
+                          className="grid grid-cols-[5.5rem_1fr_auto] items-center gap-3 rounded-xl px-3 py-3 transition-colors hover:bg-neutral-800/50 sm:grid-cols-[6.5rem_1fr_1fr_8rem_7rem]"
                         >
                           <div>
                             <p className="font-mono text-sm font-medium text-white">
                               {saleNo(s.sale_no)}
                             </p>
                             <p className="text-xs text-neutral-500">{formatShort(s.created_at)}</p>
+                          </div>
+                          <div className="col-span-3 row-start-2 min-w-0 sm:col-span-1 sm:row-start-auto">
+                            <p className="truncate text-sm text-neutral-200">
+                              {s.customers?.name ?? "Walk-in"}
+                            </p>
+                            <p className="truncate text-xs text-neutral-500">
+                              {[s.customers?.phone, s.customers?.address].filter(Boolean).join(" · ")}
+                            </p>
                           </div>
                           <div className="min-w-0">
                             <p className="truncate text-sm text-neutral-200">{sum.text}</p>
@@ -394,6 +431,10 @@ export default streamed(async function SalesPage({
                           </p>
                           <p className="text-right text-sm font-semibold tabular-nums text-white">
                             {peso2.format(Number(s.total))}
+                            <span className={`block text-xs font-normal ${Number(s.credit_amount) > 0 ? "text-red-300" : "text-neutral-500"}`}>
+                              {PAID[s.payment_method] ?? s.payment_method}
+                              {Number(s.credit_amount) > 0 && s.payment_method !== "credit" ? " + utang" : ""}
+                            </span>
                           </p>
                         </Link>
                       </li>

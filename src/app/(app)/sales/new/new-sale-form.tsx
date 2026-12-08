@@ -44,6 +44,7 @@ type ProductLine = {
   saleType: ProductSaleType;
   quantity: number;
   returnedProductId?: string; // empty cylinder received (exchange only)
+  borrowed?: number; // empties not handed in yet
 };
 type ChargeLine = { kind: "charge"; chargeId: string; amount: string };
 type Line = ProductLine | ChargeLine;
@@ -61,6 +62,15 @@ const INPUT =
 const SELECT =
   "h-10 w-full rounded-lg border border-neutral-800 bg-neutral-900 px-2 text-sm text-neutral-100 outline-none transition focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20 [color-scheme:dark]";
 const LABEL = "mb-1.5 block text-xs font-medium text-neutral-400";
+
+const METHODS = [
+  ["cash", "Cash"],
+  ["gcash", "GCash"],
+  ["cheque", "Cheque"],
+  ["utang", "Utang"],
+  ["split", "Split"],
+] as const;
+type Method = (typeof METHODS)[number][0];
 
 const MODES = [
   ["purchase", "New purchase", "Cylinder with gas + deposit"],
@@ -82,6 +92,14 @@ export function NewSaleForm({
   const [lines, setLines] = useState<Line[]>([]);
   const [tendered, setTendered] = useState("");
   const [note, setNote] = useState("");
+  const [gcash, setGcash] = useState("");
+  const [gcashRef, setGcashRef] = useState("");
+  const [chequeAmt, setChequeAmt] = useState("");
+  const [chequeNo, setChequeNo] = useState("");
+  const [bank, setBank] = useState("");
+  const [chequeDate, setChequeDate] = useState("");
+  const [method, setMethod] = useState<Method>("cash");
+  const [splitCredit, setSplitCredit] = useState(false);
   const [cat, setCat] = useState("all");
   const [query, setQuery] = useState("");
 
@@ -250,6 +268,12 @@ export function NewSaleForm({
     );
   }
 
+  function setBorrowed(idx: number, n: number) {
+    setLines((prev) =>
+      prev.map((l, i) => (i === idx && l.kind === "product" ? { ...l, borrowed: n } : l)),
+    );
+  }
+
   function setChargeAmount(idx: number, value: string) {
     const cleaned = value.replace(/[^0-9.]/g, "");
     setLines((prev) =>
@@ -277,9 +301,36 @@ export function NewSaleForm({
     }, 0),
   );
 
-  const tenderedNum = Number(tendered) || 0;
-  const change = round2(tenderedNum - total);
-  const enough = total > 0 && tenderedNum >= total;
+  // Only the chosen method counts; hidden fields are ignored.
+  const split = method === "split";
+  const usesCash = method === "cash" || method === "utang" || split;
+  const tenderedNum = usesCash ? Number(tendered) || 0 : 0;
+  const gcashNum = method === "gcash" ? total : split ? Number(gcash) || 0 : 0;
+  const chequeNum = method === "cheque" ? total : split ? Number(chequeAmt) || 0 : 0;
+  const allowCredit = method === "utang" || (split && splitCredit);
+  const cashDue = round2(Math.max(0, total - gcashNum - chequeNum));
+  const overNonCash = round2(gcashNum + chequeNum) > total;
+  const short = round2(Math.max(0, cashDue - tenderedNum));
+  const change = round2(Math.max(0, tenderedNum - cashDue));
+  const enough = total > 0 && !overNonCash && (short === 0 || allowCredit);
+
+  const borrowed = lines.flatMap((l) => {
+    if (l.kind !== "product" || l.saleType !== "exchange") return [];
+    const quantity = Math.min(l.borrowed ?? 0, l.quantity);
+    return quantity > 0 ? [{ productId: l.returnedProductId ?? l.productId, quantity }] : [];
+  });
+
+  const hasCustomer = !!picked || cName.trim() !== "";
+  const needsCustomer =
+    !hasCustomer && ((allowCredit && short > 0) || chequeNum > 0 || borrowed.length > 0);
+  const chequeIncomplete = chequeNum > 0 && (!chequeNo.trim() || !bank.trim() || !chequeDate);
+  const paymentError = overNonCash
+    ? "GCash and cheque are more than the total."
+    : needsCustomer
+      ? "Choose a customer for utang, cheque or borrowed tanks."
+      : chequeIncomplete
+        ? "Enter the cheque number, bank and date."
+        : null;
   const chargesValid = lines.every(
     (l) => l.kind === "product" || (l.amount !== "" && Number.isFinite(Number(l.amount))),
   );
@@ -296,13 +347,14 @@ export function NewSaleForm({
     exchangesValid &&
     overStock.size === 0 &&
     enough &&
+    !paymentError &&
     !customerError &&
     !pending;
 
   const suggestions = Array.from(
-    new Set([total, ceilTo(total, 100), ceilTo(total, 500), ceilTo(total, 1000)]),
+    new Set([cashDue, ceilTo(cashDue, 100), ceilTo(cashDue, 500), ceilTo(cashDue, 1000)]),
   )
-    .filter((v) => v >= total && v > 0)
+    .filter((v) => v >= cashDue && v > 0)
     .slice(0, 4);
 
   const itemCount = lines.reduce((s, l) => s + (l.kind === "product" ? l.quantity : 1), 0);
@@ -325,6 +377,10 @@ export function NewSaleForm({
         : { chargeId: l.chargeId, saleType: "charge", quantity: 1, amount: Number(l.amount) || 0 },
     ),
     amountTendered: tenderedNum,
+    gcash: { amount: gcashNum, reference: gcashRef },
+    cheque: { amount: chequeNum, chequeNo, bank, date: chequeDate },
+    allowCredit: allowCredit && short > 0,
+    borrowed,
     note,
     customer: customerPayload,
   });
@@ -339,7 +395,7 @@ export function NewSaleForm({
             <div>
               <h2 className={`${HEADING} text-sm font-semibold text-white`}>Customer</h2>
               <p className="text-xs text-neutral-500">
-                Optional. New customers are saved to your customers list.
+                Required for utang, cheques and borrowed tanks.
               </p>
             </div>
             {(picked || anyCustomerInput) && (
@@ -749,6 +805,22 @@ export function NewSaleForm({
                               </option>
                             ))}
                         </select>
+                        <label className="mt-2 flex items-center justify-between gap-3 text-xs font-medium text-neutral-400">
+                          Not returned yet (borrowed)
+                          <input
+                            type="number"
+                            min={0}
+                            max={l.quantity}
+                            value={l.borrowed ?? 0}
+                            onChange={(e) =>
+                              setBorrowed(
+                                idx,
+                                Math.max(0, Math.min(l.quantity, Math.trunc(Number(e.target.value) || 0))),
+                              )
+                            }
+                            className={`${SELECT} w-20`}
+                          />
+                        </label>
                       </div>
                     )}
 
@@ -798,7 +870,7 @@ export function NewSaleForm({
         </div>
 
         {/* Payment (always visible) */}
-        <div className="shrink-0 border-t border-neutral-800 px-5 pb-5 pt-4">
+        <div className={`max-h-[65%] shrink-0 overflow-y-auto border-t border-neutral-800 px-5 pb-5 pt-4 ${SCROLL}`}>
           <div className="flex items-baseline justify-between">
             <span className="text-sm font-medium text-neutral-400">Total</span>
             <span className={`${HEADING} text-3xl font-semibold tracking-tight tabular-nums text-white`}>
@@ -806,8 +878,28 @@ export function NewSaleForm({
             </span>
           </div>
 
-          <label className="mt-4 block text-sm font-medium text-neutral-300" htmlFor="tendered">
-            Cash received
+          <div role="group" aria-label="Payment method" className="mt-3 grid grid-cols-5 gap-1">
+            {METHODS.map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                aria-pressed={method === key}
+                onClick={() => setMethod(key)}
+                className={`h-10 rounded-lg text-xs font-semibold transition ${
+                  method === key
+                    ? "bg-orange-500 text-white"
+                    : "border border-neutral-700 text-neutral-300 hover:bg-neutral-800"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {usesCash && (
+            <>
+          <label className="mt-3 block text-sm font-medium text-neutral-300" htmlFor="tendered">
+            {method === "utang" ? "Cash paid now (optional)" : "Cash received"}
           </label>
           <div className="relative mt-1.5">
             <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-neutral-500">
@@ -824,7 +916,7 @@ export function NewSaleForm({
             />
           </div>
 
-          {suggestions.length > 0 && (
+          {method !== "utang" && suggestions.length > 0 && (
             <div className="mt-2 flex flex-wrap gap-2">
               {suggestions.map((v) => (
                 <button
@@ -833,13 +925,51 @@ export function NewSaleForm({
                   onClick={() => setTendered(String(v))}
                   className="rounded-lg border border-neutral-700 px-3 py-1.5 text-xs font-medium tabular-nums text-neutral-300 transition hover:border-orange-500/50 hover:bg-orange-500/10 hover:text-orange-200"
                 >
-                  {v === total ? "Exact" : peso2.format(v).replace(".00", "")}
+                  {v === cashDue ? "Exact" : peso2.format(v).replace(".00", "")}
                 </button>
               ))}
             </div>
           )}
 
-          {tendered !== "" && total > 0 && (
+            </>
+          )}
+
+          {(method === "gcash" || split) && (
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              {split && (
+                <input inputMode="decimal" value={gcash} aria-label="GCash amount" placeholder="GCash ₱"
+                  onChange={(e) => setGcash(e.target.value.replace(/[^0-9.]/g, ""))} className={INPUT} />
+              )}
+              <input value={gcashRef} maxLength={60} aria-label="GCash reference" placeholder="GCash ref no."
+                onChange={(e) => setGcashRef(e.target.value)}
+                className={`${INPUT} ${split ? "" : "col-span-2"}`} />
+            </div>
+          )}
+
+          {(method === "cheque" || split) && (
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              {split && (
+                <input inputMode="decimal" value={chequeAmt} aria-label="Cheque amount" placeholder="Cheque ₱"
+                  onChange={(e) => setChequeAmt(e.target.value.replace(/[^0-9.]/g, ""))} className={INPUT} />
+              )}
+              <input value={chequeNo} maxLength={40} aria-label="Cheque number" placeholder="Cheque no."
+                onChange={(e) => setChequeNo(e.target.value)} className={INPUT} />
+              <input value={bank} maxLength={60} aria-label="Bank" placeholder="Bank"
+                onChange={(e) => setBank(e.target.value)} className={INPUT} />
+              <input type="date" value={chequeDate} aria-label="Cheque date"
+                onChange={(e) => setChequeDate(e.target.value)} className={INPUT} />
+            </div>
+          )}
+
+          {split && total > 0 && short > 0 && (
+            <label className="mt-3 flex items-center gap-2 text-sm text-neutral-300">
+              <input type="checkbox" checked={splitCredit}
+                onChange={(e) => setSplitCredit(e.target.checked)} className="size-4 accent-orange-500" />
+              Put {peso2.format(short)} on utang (A/R)
+            </label>
+          )}
+
+          {total > 0 && usesCash && (tendered !== "" || short === 0 || method === "utang") && (
             <div
               className={`mt-3 flex items-center justify-between rounded-xl border px-3 py-2.5 text-sm font-medium ${
                 enough
@@ -847,9 +977,13 @@ export function NewSaleForm({
                   : "border-red-500/30 bg-red-500/10 text-red-300"
               }`}
             >
-              <span>{enough ? "Change due" : "Short by"}</span>
-              <span className="tabular-nums">{peso2.format(Math.abs(change))}</span>
+              <span>{short > 0 ? (allowCredit ? "Utang" : "Short by") : "Change due"}</span>
+              <span className="tabular-nums">{peso2.format(short > 0 ? short : change)}</span>
             </div>
+          )}
+
+          {paymentError && total > 0 && (
+            <p role="alert" className="mt-2 text-sm text-red-300">{paymentError}</p>
           )}
 
           <input

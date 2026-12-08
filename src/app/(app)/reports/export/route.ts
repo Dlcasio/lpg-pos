@@ -3,7 +3,6 @@ import { getReport, resolveSelection } from "@/lib/reports";
 import { buildWorkbook } from "@/lib/report-xlsx";
 import { BUSINESS_NAME } from "@/lib/report-config";
 
-
 export async function GET(req: Request) {
   await requireRole(["owner"]);
 
@@ -21,8 +20,7 @@ export async function GET(req: Request) {
 
   return new Response(new Uint8Array(buffer as ArrayBuffer), {
     headers: {
-      "Content-Type":
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
       "Content-Disposition": `attachment; filename="${name}.xlsx"`,
       "Cache-Control": "no-store",
     },

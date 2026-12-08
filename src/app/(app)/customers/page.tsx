@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, Plus, Search, Users } from "lucide-react";
 import { requireRole } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
 import { peso2 } from "@/lib/format";
+import { streamed } from "@/components/streamed";
 
 // Smaller pages so the whole screen fits without scrolling.
 const PAGE_SIZE = 8;
@@ -23,7 +24,7 @@ const initials = (name: string) =>
     .map((w) => w[0]?.toUpperCase())
     .join("") || "?";
 
-export default async function CustomersPage({
+export default streamed(async function CustomersPage({
   searchParams,
 }: {
   searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
@@ -262,4 +263,4 @@ export default async function CustomersPage({
       </div>
     </div>
   );
-}
+});

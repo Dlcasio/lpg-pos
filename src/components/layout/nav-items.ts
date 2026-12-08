@@ -1,5 +1,6 @@
 import {
   FileText,
+  HandCoins,
   LayoutDashboard,
   Package,
   Settings,
@@ -26,8 +27,9 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { href: "/sales", label: "Sales", icon: ShoppingCart, roles: ["owner", "cashier"] },
   { href: "/inventory", label: "Inventory", icon: Package, roles: ["owner", "cashier"] },
   { href: "/customers", label: "Customers", icon: Users, roles: ["owner", "cashier"] },
+  { href: "/utang", label: "Utang", icon: HandCoins, roles: ["owner", "cashier"] },
   { href: "/deliveries", label: "Deliveries", icon: Truck, roles: ["owner", "cashier", "rider"] },
-  { href: "/payroll", label: "Payroll", icon: Wallet, roles: ["owner"] },
+  { href: "/Expenses", label: "Expenses", icon: Wallet, roles: ["owner"] },
   { href: "/reports", label: "Reports", icon: FileText, roles: ["owner"] },
   { href: "/team", label: "Team", icon: UsersRound, roles: ["owner"] },
   { href: "/settings", label: "Settings", icon: Settings, roles: ["owner"] },

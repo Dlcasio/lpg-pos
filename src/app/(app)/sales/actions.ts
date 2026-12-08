@@ -48,56 +48,59 @@ function cleanPhone(raw: string): string | null {
   return (t.startsWith("+") ? "+" : "") + t.replace(/\D/g, "");
 }
 
-// Saves a new customer, or does nothing if the customer already exists.
-// Returns an error message, or null when everything is fine.
-async function saveCustomer(storeId: string, raw: RawCustomer): Promise<string | null> {
-  // An existing customer was picked from the list: nothing to save.
+// Finds or saves the customer and returns their id.
+async function saveCustomer(
+  storeId: string,
+  raw: RawCustomer,
+): Promise<{ id: string } | { error: string }> {
   if (typeof raw.id === "string" && raw.id) {
-    return UUID.test(raw.id) ? null : "Invalid customer.";
+    return UUID.test(raw.id) ? { id: raw.id } : { error: "Invalid customer." };
   }
 
   const name = clean(raw.name, 80);
   const address = clean(raw.address, 300);
   const phoneRaw = clean(raw.phone, 20);
 
-  if (!name) return "Enter the customer's name.";
+  if (!name) return { error: "Enter the customer's name." };
 
   const phone = cleanPhone(phoneRaw);
   if (phoneRaw && (!phone || !/^\+?\d{5,19}$/.test(phone))) {
-    return "Enter a valid phone number.";
+    return { error: "Enter a valid phone number." };
   }
 
   const supabase = await createClient();
 
-  // Same phone number = same customer, so don't add them twice.
-  if (phone) {
-    const { data: existing } = await supabase
-      .from("customers")
-      .select("id")
-      .eq("phone", phone)
-      .limit(1)
-      .maybeSingle();
-    if (existing) return null;
-  }
+  // Same phone (or same name when there is no phone) = same customer,
+  // so one person's utang is not split across duplicates.
+  const lookup = supabase.from("customers").select("id").eq("is_walk_in", false).eq("is_active", true);
+  const { data: existing } = await (
+    phone ? lookup.eq("phone", phone) : lookup.ilike("name", name.replace(/[\\%_]/g, "\\$&"))
+  )
+    .limit(1)
+    .maybeSingle();
+  if (existing) return { id: String(existing.id) };
 
-  const { error } = await supabase.from("customers").insert({
-    store_id: storeId,
-    name,
-    phone,
-    address: address || null,
-    is_active: true,
-    is_walk_in: false,
-  });
+  const { data, error } = await supabase
+    .from("customers")
+    .insert({
+      store_id: storeId,
+      name,
+      phone,
+      address: address || null,
+      is_active: true,
+      is_walk_in: false,
+    })
+    .select("id")
+    .single();
 
-  if (error) {
-    if (error.code === "23505") return null; // already exists
+  if (error || !data) {
     console.error("save customer error:", error);
-    return "Could not save the customer. Please try again.";
+    return { error: "Could not save the customer. Please try again." };
   }
 
   revalidatePath("/customers");
   revalidatePath("/deliveries/new");
-  return null;
+  return { id: String(data.id) };
 }
 
 export async function createSale(
@@ -109,6 +112,10 @@ export async function createSale(
   let payload: {
     items?: RawItem[];
     amountTendered?: unknown;
+    gcash?: { amount?: unknown; reference?: unknown };
+    cheque?: { amount?: unknown; chequeNo?: unknown; bank?: unknown; date?: unknown };
+    allowCredit?: unknown;
+    borrowed?: { productId?: unknown; quantity?: unknown }[];
     note?: unknown;
     customer?: unknown;
   };
@@ -175,18 +182,47 @@ export async function createSale(
       ? payload.note.trim().slice(0, 200)
       : null;
 
-  // Customer details (optional). Checked before the sale so the person
-  // can fix a mistake without losing the sale.
+  const payments: Record<string, unknown>[] = [];
+  const gcash = Number(payload.gcash?.amount ?? 0);
+  const cheque = Number(payload.cheque?.amount ?? 0);
+  if (![gcash, cheque].every((n) => Number.isFinite(n) && n >= 0)) {
+    return { error: "Enter a valid payment amount." };
+  }
+  if (gcash > 0) {
+    payments.push({ method: "gcash", amount: gcash, reference: clean(payload.gcash?.reference, 60) });
+  }
+  if (cheque > 0) {
+    payments.push({
+      method: "cheque",
+      amount: cheque,
+      cheque_no: clean(payload.cheque?.chequeNo, 40),
+      bank: clean(payload.cheque?.bank, 60),
+      cheque_date: clean(payload.cheque?.date, 10),
+    });
+  }
+
+  const borrowed = (Array.isArray(payload.borrowed) ? payload.borrowed : []).map((b) => ({
+    product_id: b.productId,
+    quantity: b.quantity,
+  }));
+
+  // Customer details. Needed for utang, cheques and borrowed tanks.
+  let customerId: string | null = null;
   const rawCustomer = payload.customer;
   if (rawCustomer && typeof rawCustomer === "object") {
-    const problem = await saveCustomer(ctx.profile.storeId, rawCustomer as RawCustomer);
-    if (problem) return { error: problem };
+    const saved = await saveCustomer(ctx.profile.storeId, rawCustomer as RawCustomer);
+    if ("error" in saved) return { error: saved.error };
+    customerId = saved.id;
   }
 
   const supabase = await createClient();
-  const { data, error } = await supabase.rpc("create_sale", {
+  const { data, error } = await supabase.rpc("create_sale_with_payments", {
     p_items: clean2,
-    p_amount_tendered: tendered,
+    p_payments: payments,
+    p_cash_tendered: tendered,
+    p_customer: customerId,
+    p_allow_credit: payload.allowCredit === true,
+    p_borrowed: borrowed,
     p_note: note,
   });
 

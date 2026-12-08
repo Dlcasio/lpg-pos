@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import {
   ArrowDownRight,
@@ -58,11 +59,32 @@ function periodText(r: Report) {
     : `${fmtDayLong(r.startKey)} – ${fmtDayLong(r.endKey)}`;
 }
 
-export default async function ReportsPage({
-  searchParams,
-}: {
-  searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
-}) {
+type SearchParams = Promise<{ [key: string]: string | string[] | undefined }>;
+
+export default function ReportsPage({ searchParams }: { searchParams: SearchParams }) {
+  return (
+    <Suspense fallback={<ReportsSkeleton />}>
+      <ReportsContent searchParams={searchParams} />
+    </Suspense>
+  );
+}
+
+function ReportsSkeleton() {
+  return (
+    <div className="mx-auto flex h-[calc(100dvh-3rem)] min-h-[620px] max-w-6xl flex-col rounded-3xl bg-[#0d0f14] p-6 ring-1 ring-white/[0.06]">
+      <div className="h-8 w-40 animate-pulse rounded-lg bg-white/[0.06]" />
+      <div className="mt-4 h-10 w-full max-w-md animate-pulse rounded-xl bg-white/[0.06]" />
+      <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {[0, 1, 2, 3].map((i) => (
+          <div key={i} className="h-28 animate-pulse rounded-2xl bg-white/[0.04]" />
+        ))}
+      </div>
+      <div className="mt-4 flex-1 animate-pulse rounded-2xl bg-white/[0.04]" />
+    </div>
+  );
+}
+
+async function ReportsContent({ searchParams }: { searchParams: SearchParams }) {
   await requireRole(["owner"]);
   const sp = await searchParams;
   const one = (k: string) => (typeof sp[k] === "string" ? (sp[k] as string) : null);
@@ -151,7 +173,19 @@ export default async function ReportsPage({
             <h1 className="font-display text-2xl font-semibold tracking-tight">Reports</h1>
             <p className="mt-0.5 text-sm text-neutral-400">{periodText(report)}</p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href="/utang"
+              className="inline-flex h-10 items-center rounded-xl bg-white/[0.06] px-4 text-sm font-medium text-neutral-100 transition hover:bg-white/10"
+            >
+              Utang
+            </Link>
+            <Link
+              href={`/reports/daily?date=${sel.to}`}
+              className="inline-flex h-10 items-center rounded-xl bg-white/[0.06] px-4 text-sm font-medium text-neutral-100 transition hover:bg-white/10"
+            >
+              Daily report
+            </Link>
             <PrintButton />
             <a
               href={`/reports/export?${qs}`}

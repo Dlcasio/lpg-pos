@@ -4,6 +4,7 @@ import { z } from "zod";
 import { ArrowLeft, ChevronRight, Package, Pencil, Receipt, Wallet } from "lucide-react";
 import { requireRole } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
+import { streamed } from "@/components/streamed";
 import { formatShort, peso2, saleNo } from "@/lib/format";
 import { ActiveToggle } from "../active-toggle";
 
@@ -17,7 +18,7 @@ const initials = (name: string) =>
 
 const panel = "rounded-2xl border border-white/[0.07] bg-white/[0.02]";
 
-export default async function CustomerPage({
+export default streamed(async function CustomerPage({
   params,
 }: {
   params: Promise<{ id: string }>;
@@ -235,4 +236,4 @@ export default async function CustomerPage({
       </div>
     </div>
   );
-}
+});
