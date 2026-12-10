@@ -29,6 +29,18 @@ export async function GET(request: Request) {
     sheet.getColumn(i + 1).width = i === 0 ? 28 : Math.max(10, h.length + 2);
   });
 
+  if (report.refundTotal > 0 || report.depositKept > 0) {
+    sheet.addRow([]);
+    const summary = [
+      sheet.addRow(["Cash received", report.totals.cash]),
+      sheet.addRow(["Deposit refunds paid out", -report.refundTotal]),
+      sheet.addRow(["Net cash", report.netCash]),
+      sheet.addRow(["Deposits kept (not refunded)", report.depositKept]),
+    ];
+    for (const r of summary) r.getCell(2).numFmt = "#,##0.00";
+    summary[2].font = { bold: true };
+  }
+
   return new Response(new Uint8Array(await book.xlsx.writeBuffer()), {
     headers: {
       "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

@@ -321,13 +321,20 @@ export function NewSaleForm({
   });
 
   const hasCustomer = !!picked || cName.trim() !== "";
+  const hasDeposit = lines.some(
+    (l) =>
+      l.kind === "product" &&
+      l.saleType === "new" &&
+      (byId.get(l.productId)?.deposit ?? 0) > 0,
+  );
   const needsCustomer =
-    !hasCustomer && ((allowCredit && short > 0) || chequeNum > 0 || borrowed.length > 0);
+    !hasCustomer &&
+    ((allowCredit && short > 0) || chequeNum > 0 || borrowed.length > 0 || hasDeposit);
   const chequeIncomplete = chequeNum > 0 && (!chequeNo.trim() || !bank.trim() || !chequeDate);
   const paymentError = overNonCash
     ? "GCash and cheque are more than the total."
     : needsCustomer
-      ? "Choose a customer for utang, cheque or borrowed tanks."
+      ? "Choose a customer for utang, cheque, borrowed tanks or a cylinder deposit."
       : chequeIncomplete
         ? "Enter the cheque number, bank and date."
         : null;
@@ -395,7 +402,7 @@ export function NewSaleForm({
             <div>
               <h2 className={`${HEADING} text-sm font-semibold text-white`}>Customer</h2>
               <p className="text-xs text-neutral-500">
-                Required for utang, cheques and borrowed tanks.
+                Required for utang, cheques, borrowed tanks and cylinder deposits.
               </p>
             </div>
             {(picked || anyCustomerInput) && (
@@ -940,7 +947,7 @@ export function NewSaleForm({
                 <input inputMode="decimal" value={gcash} aria-label="GCash amount" placeholder="GCash ₱"
                   onChange={(e) => setGcash(e.target.value.replace(/[^0-9.]/g, ""))} className={INPUT} />
               )}
-              <input value={gcashRef} maxLength={60} aria-label="GCash reference" placeholder="GCash ref no."
+              <input value={gcashRef} maxLength={60} aria-label="GCash name" placeholder="GCash name"
                 onChange={(e) => setGcashRef(e.target.value)}
                 className={`${INPUT} ${split ? "" : "col-span-2"}`} />
             </div>

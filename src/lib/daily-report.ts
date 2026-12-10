@@ -12,12 +12,13 @@ export type ReportRow = {
   cheque: number;
   ar: number;
   arPayment: number;
+  depRefund: number;
   arPaymentBy: string;
   borrowed: Record<string, number>;
   returned: Record<string, number>;
 };
 
-export const MONEY = ["cash", "gcash", "cheque", "ar", "arPayment"] as const;
+export const MONEY = ["cash", "gcash", "cheque", "ar", "arPayment", "depRefund"] as const;
 
 export function reportDate(raw: unknown): string {
   if (typeof raw === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw) && !Number.isNaN(Date.parse(raw))) {
@@ -36,10 +37,12 @@ const add = (r: Record<string, number>, k: string, n: number) => {
   r[k] = (r[k] ?? 0) + n;
 };
 
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
 const blank = (key: string, name: string, at: string): ReportRow => ({
   key, name, at,
   sizes: {}, brandNew: {}, accessories: [],
-  cash: 0, gcash: 0, cheque: 0, ar: 0, arPayment: 0, arPaymentBy: "",
+  cash: 0, gcash: 0, cheque: 0, ar: 0, arPayment: 0, depRefund: 0, arPaymentBy: "",
   borrowed: {}, returned: {},
 });
 
@@ -61,7 +64,7 @@ export async function getDailyReport(date: string) {
   const to = new Date(from.getTime() + 86_400_000);
   const [a, b] = [from.toISOString(), to.toISOString()];
 
-  const [salesRes, arRes, loanRes, prodRes] = await Promise.all([
+  const [salesRes, arRes, loanRes, prodRes, depRes] = await Promise.all([
     supabase
       .from("sales")
       .select(
@@ -82,9 +85,16 @@ export async function getDailyReport(date: string) {
       .gte("created_at", a)
       .lt("created_at", b),
     supabase.from("products").select("id, size_kg"),
+    supabase
+      .from("cylinder_deposits")
+      .select("id, product_id, amount, refund_amount, returned_at, customers(name)")
+      .eq("status", "returned")
+      .gte("returned_at", a)
+      .lt("returned_at", b),
   ]);
 
-  const failed = salesRes.error || arRes.error || loanRes.error || prodRes.error;
+  const failed =
+    salesRes.error || arRes.error || loanRes.error || prodRes.error || depRes.error;
   if (failed) throw new Error(failed.message);
 
   const sizeOf = new Map(
@@ -131,6 +141,22 @@ export async function getDailyReport(date: string) {
     add(q > 0 ? row.borrowed : row.returned, String(Number(l.size_kg)), Math.abs(q));
   }
 
+  // Deposit refunds: money paid out, and the cylinder comes back (R.C).
+  let depositKept = 0;
+  for (const d of depRes.data ?? []) {
+    const refund = Number(d.refund_amount ?? 0);
+    const row = blank(
+      `d${d.id}`,
+      (d.customers as unknown as Name)?.name ?? "C",
+      String(d.returned_at),
+    );
+    row.depRefund = refund;
+    const size = d.product_id ? sizeOf.get(d.product_id) : null;
+    if (size) add(row.returned, size, 1);
+    rows.set(row.key, row);
+    depositKept += Number(d.amount) - refund;
+  }
+
   const list = [...rows.values()].sort((x, y) => x.at.localeCompare(y.at));
 
   const sizes = new Set(["2.7", "11", "22", "50"]);
@@ -139,13 +165,21 @@ export async function getDailyReport(date: string) {
 
   const totals = blank("total", "TOTAL", "");
   for (const r of list) {
-    for (const k of MONEY) totals[k] = Math.round((totals[k] + r[k]) * 100) / 100;
+    for (const k of MONEY) totals[k] = round2(totals[k] + r[k]);
     for (const k of ["sizes", "brandNew", "borrowed", "returned"] as const) {
       Object.entries(r[k]).forEach(([s, q]) => add(totals[k], s, q));
     }
   }
 
-  return { date, sizes: sizeList, rows: list, totals };
+  return {
+    date,
+    sizes: sizeList,
+    rows: list,
+    totals,
+    refundTotal: totals.depRefund,
+    depositKept: round2(depositKept),
+    netCash: round2(totals.cash - totals.depRefund),
+  };
 }
 
 export type DailyReport = Awaited<ReturnType<typeof getDailyReport>>;
@@ -154,7 +188,8 @@ export type DailyReport = Awaited<ReturnType<typeof getDailyReport>>;
 export function reportTable(r: DailyReport) {
   const header = [
     "Customer", ...r.sizes.map((s) => `${s}kg`), "B.New (kg)", "Accessories",
-    "Cash", "GCash", "Cheque", "A/R", "A/R Payment", "Paid by", "B.C (kg)", "R.C (kg)",
+    "Cash", "GCash", "Cheque", "A/R", "A/R Payment", "Dep. refund", "Paid by",
+    "B.C (kg)", "R.C (kg)",
   ];
   const line = (x: ReportRow): (string | number)[] => [
     x.name,

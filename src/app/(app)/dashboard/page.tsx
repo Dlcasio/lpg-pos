@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { connection } from "next/server";
 import { Plus_Jakarta_Sans } from "next/font/google";
-import { ArrowDownRight, ArrowUpRight, Banknote, Package, Plus, ShoppingCart, Truck } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, Banknote, HandCoins, Package, Plus, ShoppingCart, Truck } from "lucide-react";
 import { requireRole } from "@/lib/auth/session";
 import { streamed } from "@/components/streamed";
 import { createClient } from "@/lib/supabase/server";
@@ -22,6 +22,7 @@ function dayStart(daysAgo: number) {
 }
 
 const num = (v: unknown) => Number(v) || 0;
+const inRangeAt = (t: unknown, from: Date) => new Date(String(t)).getTime() >= from.getTime();
 
 const weekday = new Intl.DateTimeFormat("en-PH", { weekday: "short", timeZone: "Asia/Manila" });
 const timeFmt = new Intl.DateTimeFormat("en-PH", {
@@ -60,7 +61,7 @@ export default streamed(async function DashboardPage() {
   const start6 = dayStart(6);
   const todayStart = dayStart(0);
 
-  const [ordersRes, openRes, stockRes, eventsRes, custRes] = await Promise.all([
+  const [ordersRes, openRes, stockRes, eventsRes, custRes, posDays, posPrevRes, utangRes] = await Promise.all([
     supabase
       .from("delivery_orders")
       .select("status, expected_total, created_at")
@@ -85,6 +86,28 @@ export default streamed(async function DashboardPage() {
       .select("id", { count: "exact", head: true })
       .eq("is_active", true)
       .eq("is_walk_in", false),
+    // Counter (POS) sales per day for the last 7 days, same totals as the Sales page
+    Promise.all(
+      Array.from({ length: 7 }, (_, i) =>
+        supabase.rpc("sales_range_summary", {
+          p_from: new Date(start6.getTime() + i * DAY).toISOString(),
+          p_to: new Date(start6.getTime() + (i + 1) * DAY).toISOString(),
+        }),
+      ),
+    ),
+    // Previous 7 days (for the comparison)
+    supabase.rpc("sales_range_summary", {
+      p_from: start13.toISOString(),
+      p_to: start6.toISOString(),
+    }),
+    // Utang payments collected (not new sales)
+    supabase
+      .from("payments")
+      .select("amount, created_at")
+      .is("sale_id", null)
+      .in("method", ["cash", "gcash"])
+      .gte("created_at", start13.toISOString())
+      .limit(2000),
   ]);
 
   const orders = ordersRes.data ?? [];
@@ -92,6 +115,20 @@ export default streamed(async function DashboardPage() {
   const products = stockRes.data ?? [];
   const events = eventsRes.data ?? [];
   const customerCount = custRes.count ?? 0;
+  const posAmount = (r: { data: unknown }) => {
+    const row = (Array.isArray(r.data) ? r.data[0] : r.data) as { sales_amount?: unknown } | null | undefined;
+    return num(row?.sales_amount);
+  };
+  const posPerDay = posDays.map(posAmount);
+  const posToday = posPerDay[6] ?? 0;
+  const posCountToday = (() => {
+    const r = posDays[6];
+    const row = (Array.isArray(r?.data) ? r.data[0] : r?.data) as { sale_count?: unknown } | null | undefined;
+    return num(row?.sale_count);
+  })();
+  const utangPays = (utangRes.data ?? []) as { amount: unknown; created_at: unknown }[];
+  const utangToday = utangPays.filter((p) => inRangeAt(p.created_at, todayStart)).reduce((s, p) => s + num(p.amount), 0);
+  const utang7 = utangPays.filter((p) => inRangeAt(p.created_at, start6)).reduce((s, p) => s + num(p.amount), 0);
 
   // ---- Sales (completed deliveries) ----
   const done = orders.filter((o) => o.status === "completed");
@@ -99,11 +136,16 @@ export default streamed(async function DashboardPage() {
     const t = new Date(String(o.created_at)).getTime();
     return t >= from.getTime() && (!to || t < to.getTime());
   };
-  const salesThis = done.filter((o) => inRange(o, start6)).reduce((s, o) => s + num(o.expected_total), 0);
-  const salesPrev = done.filter((o) => inRange(o, start13, start6)).reduce((s, o) => s + num(o.expected_total), 0);
+  const salesThis =
+    done.filter((o) => inRange(o, start6)).reduce((s, o) => s + num(o.expected_total), 0) +
+    posPerDay.reduce((s, v) => s + v, 0);
+  const salesPrev =
+    done.filter((o) => inRange(o, start13, start6)).reduce((s, o) => s + num(o.expected_total), 0) +
+    posAmount(posPrevRes);
   const delta = salesPrev > 0 ? ((salesThis - salesPrev) / salesPrev) * 100 : null;
-  const salesToday = done.filter((o) => inRange(o, todayStart)).reduce((s, o) => s + num(o.expected_total), 0);
-  const ordersToday = orders.filter((o) => inRange(o, todayStart)).length;
+  const salesToday =
+    done.filter((o) => inRange(o, todayStart)).reduce((s, o) => s + num(o.expected_total), 0) + posToday;
+  const ordersToday = orders.filter((o) => inRange(o, todayStart)).length + posCountToday;
 
   // ---- Open work ----
   const inProgress = open.filter((o) => o.status === "pending" || o.status === "out_for_delivery").length;
@@ -130,6 +172,9 @@ export default streamed(async function DashboardPage() {
     const idx = Math.min(6, Math.floor((t - start6.getTime()) / DAY));
     days[idx].value += num(o.expected_total);
   }
+  posPerDay.forEach((v, i) => {
+    days[i].value += v;
+  });
   const maxDay = Math.max(1, ...days.map((d) => d.value));
 
   const firstName =
@@ -175,13 +220,20 @@ export default streamed(async function DashboardPage() {
         </div>
 
         {/* KPIs */}
-        <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
           <Kpi
             label="Sales today"
             icon={ShoppingCart}
             value={peso.format(salesToday)}
-            hint={`${ordersToday} ${ordersToday === 1 ? "order" : "orders"} today`}
+            hint={`${ordersToday} ${ordersToday === 1 ? "sale" : "sales"} today`}
             accent="text-orange-400"
+          />
+          <Kpi
+            label="Utang collected today"
+            icon={HandCoins}
+            value={peso.format(utangToday)}
+            hint={`${peso.format(utang7)} in the last 7 days`}
+            accent="text-emerald-400"
           />
           <Kpi
             label="Deliveries in progress"
@@ -211,7 +263,7 @@ export default streamed(async function DashboardPage() {
           <Panel
             className="lg:col-span-2"
             title="Sales, last 7 days"
-            subtitle="Completed deliveries"
+            subtitle="Counter sales + completed deliveries"
             right={
               <div className="text-right">
                 <p className="text-xl font-semibold tabular-nums">{peso.format(salesThis)}</p>

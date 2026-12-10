@@ -18,10 +18,11 @@ import {
   Plus,
   Receipt,
   Search,
+  RotateCcw,
   Settings2,
   Wallet,
+  HandCoins,
 } from "lucide-react";
-
 type Item = { product_name: string; quantity: number; sale_type: SaleType };
 type SaleRow = {
   id: string;
@@ -186,7 +187,86 @@ export default streamed(async function SalesPage({
     p_to: null,
   });
 
-  const [listRes, summaryRes] = await Promise.all([listQuery, summaryQuery]);
+  // ---- Utang collected, tanks returned, deposits refunded (not sales)
+  let payQuery = supabase
+    .from("payments")
+    .select("id, customer_id, method, amount, created_at")
+    .is("sale_id", null)
+    .in("method", ["cash", "gcash"])
+    .order("created_at", { ascending: false })
+    .limit(500);
+  let retQuery = supabase
+    .from("tank_loans")
+    .select("id, customer_id, size_kg, quantity, created_at")
+    .is("sale_id", null)
+    .eq("is_opening", false)
+    .lt("quantity", 0)
+    .order("created_at", { ascending: false })
+    .limit(500);
+  let depQuery = supabase
+    .from("cylinder_deposits")
+    .select("id, customer_id, product_name, refund_amount, returned_at")
+    .eq("status", "returned")
+    .order("returned_at", { ascending: false })
+    .limit(500);
+  if (rangeStart) {
+    payQuery = payQuery.gte("created_at", rangeStart.toISOString());
+    retQuery = retQuery.gte("created_at", rangeStart.toISOString());
+    depQuery = depQuery.gte("returned_at", rangeStart.toISOString());
+  }
+
+  const [listRes, summaryRes, payRes, retRes, depRes] = await Promise.all([
+    listQuery,
+    summaryQuery,
+    payQuery,
+    retQuery,
+    depQuery,
+  ]);
+
+  const pays = payRes.data ?? [];
+  const rets = retRes.data ?? [];
+  const deps = depRes.data ?? [];
+  const custIds = [
+    ...new Set(
+      [...pays, ...rets, ...deps].map((r) => r.customer_id).filter(Boolean).map(String),
+    ),
+  ];
+  const custNames = new Map<string, string>();
+  if (custIds.length) {
+    const { data: cs } = await supabase.from("customers").select("id, name").in("id", custIds);
+    for (const c of cs ?? []) custNames.set(String(c.id), String(c.name));
+  }
+  const utangCollected = pays.reduce((s, r) => s + Number(r.amount || 0), 0);
+  const tanksReturned = rets.reduce((s, r) => s + Math.abs(Number(r.quantity || 0)), 0);
+  const depositsRefunded = deps.reduce((s, r) => s + Number(r.refund_amount || 0), 0);
+  const collections = [
+    ...pays.map((r) => ({
+      key: `p${r.id}`,
+      at: String(r.created_at),
+      who: custNames.get(String(r.customer_id)) ?? "Customer",
+      kind: "pay" as const,
+      text: `Utang payment · ${r.method === "gcash" ? "GCash" : "Cash"}`,
+      value: peso2.format(Number(r.amount)),
+    })),
+    ...rets.map((r) => ({
+      key: `r${r.id}`,
+      at: String(r.created_at),
+      who: custNames.get(String(r.customer_id)) ?? "Customer",
+      kind: "ret" as const,
+      text: "Returned cylinder (R.C)",
+      value: `${Math.abs(Number(r.quantity))} × ${r.size_kg ?? "?"} kg`,
+    })),
+    ...deps.map((r) => ({
+      key: `d${r.id}`,
+      at: String(r.returned_at),
+      who: custNames.get(String(r.customer_id)) ?? "Customer",
+      kind: "dep" as const,
+      text: `Deposit refunded · ${r.product_name}`,
+      value: peso2.format(Number(r.refund_amount || 0)),
+    })),
+  ]
+    .sort((a, b) => (a.at < b.at ? 1 : -1))
+    .slice(0, 15);
 
   const rows = (listRes.data ?? []) as unknown as SaleRow[];
   const totalRows = listRes.count ?? 0;
@@ -230,6 +310,8 @@ export default streamed(async function SalesPage({
               </Link>
             )}
             {[
+              ["/sales/return", "Return cylinder"],
+              ["/sales/return/deposits", "Deposits held"],
               ["/sales/accounts", "Utang & tanks"],
               ["/sales/report", "Daily report"],
             ].map(([to, label]) => (
@@ -261,7 +343,7 @@ export default streamed(async function SalesPage({
         ) : null}
 
         {/* Summary for the selected range */}
-        <div className="mt-6 grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
+        <div className="mt-6 grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-5">
           <StatTile
             label="Sales"
             icon={Banknote}
@@ -275,7 +357,7 @@ export default streamed(async function SalesPage({
             label="Deposits held"
             icon={Wallet}
             tone="violet"
-            hint="Refundable, not counted as sales"
+            hint={`Refundable, not sales · ${peso2.format(depositsRefunded)} refunded`}
             delay={120}
           >
             <CountUp value={depositAmount} prefix="₱" />
@@ -297,6 +379,15 @@ export default streamed(async function SalesPage({
             delay={240}
           >
             <CountUp value={cylinders} />
+          </StatTile>
+          <StatTile
+            label="Utang collected"
+            icon={HandCoins}
+            tone="emerald"
+            hint={`${pays.length} ${pays.length === 1 ? "payment" : "payments"} · ${tanksReturned} tank${tanksReturned === 1 ? "" : "s"} returned`}
+            delay={300}
+          >
+            <CountUp value={utangCollected} prefix="₱" />
           </StatTile>
         </div>
 
@@ -477,6 +568,61 @@ export default streamed(async function SalesPage({
               </div>
             )}
           </div>
+        </section>
+
+        {/* Utang payments, returned cylinders and deposit refunds */}
+        <section className="gp-fade-up mt-4 rounded-2xl border border-neutral-800 bg-neutral-900/60 p-5 sm:p-6">
+          <div className="flex items-end justify-between gap-3">
+            <div>
+              <h2 className={`${HEADING} text-lg font-semibold text-white`}>
+                Utang payments, returned cylinders &amp; deposit refunds
+              </h2>
+              <p className="text-xs text-neutral-500">
+                Money collected on utang, tanks brought back, and deposits refunded. Not counted as new sales.
+              </p>
+            </div>
+            <Link href="/sales/accounts" className="text-sm font-medium text-orange-400 hover:text-orange-300">
+              Open Utang &amp; tanks
+            </Link>
+          </div>
+          {collections.length === 0 ? (
+            <p className="mt-6 text-center text-sm text-neutral-500">
+              None in {rangeLabel.toLowerCase()}.
+            </p>
+          ) : (
+            <ul className="mt-3 divide-y divide-neutral-800">
+              {collections.map((c) => (
+                <li key={c.key} className="flex items-center justify-between gap-3 py-3">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span
+                      className={`flex size-9 shrink-0 items-center justify-center rounded-lg ${
+                        c.kind === "pay"
+                          ? "bg-emerald-500/10 text-emerald-400"
+                          : c.kind === "ret"
+                            ? "bg-sky-500/10 text-sky-400"
+                            : "bg-violet-500/10 text-violet-400"
+                      }`}
+                    >
+                      {c.kind === "pay" ? (
+                        <HandCoins className="size-4" aria-hidden="true" />
+                      ) : c.kind === "ret" ? (
+                        <RotateCcw className="size-4" aria-hidden="true" />
+                      ) : (
+                        <Wallet className="size-4" aria-hidden="true" />
+                      )}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="truncate text-sm text-neutral-200">{c.who}</p>
+                      <p className="truncate text-xs text-neutral-500">
+                        {c.text} · {formatShort(c.at)}
+                      </p>
+                    </div>
+                  </div>
+                  <p className="shrink-0 text-sm font-semibold tabular-nums text-white">{c.value}</p>
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
       </div>
     </SalesShell>

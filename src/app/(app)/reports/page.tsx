@@ -7,6 +7,7 @@ import {
   CalendarCheck,
   Clock,
   Download,
+  HandCoins,
   Package,
   Receipt,
   Scale,
@@ -102,6 +103,8 @@ async function ReportsContent({ searchParams }: { searchParams: SearchParams }) 
       </div>
     );
   }
+
+  const utang = report.utang;
 
   const { kpi, granularity } = report;
   const isHour = granularity === "hour";
@@ -361,11 +364,25 @@ async function ReportsContent({ searchParams }: { searchParams: SearchParams }) 
                 {report.deposits.count} {report.deposits.count === 1 ? "cylinder" : "cylinders"} out right now
               </p>
             </section>
+            <section className={`${panel} shrink-0 p-5`}>
+              <div className="flex items-center justify-between">
+                <h2 className="font-display text-base font-semibold">Utang collected</h2>
+                <div className="flex size-8 items-center justify-center rounded-lg bg-sky-500/10 text-sky-400">
+                  <HandCoins className="size-4" aria-hidden="true" />
+                </div>
+              </div>
+              <p className="mt-2 font-display text-2xl font-semibold tabular-nums tracking-tight">
+                {peso2.format(utang.amount)}
+              </p>
+              <p className="mt-1 text-xs text-neutral-500">
+                {utang.count} {utang.count === 1 ? "payment" : "payments"} · not counted as sales
+              </p>
+            </section>
           </div>
         </div>
       </div>
 
-      <PrintSheet report={report} />
+      <PrintSheet report={report} utang={utang} />
 
       {/* When printing, show only the report sheet (hides your sidebar and app shell). */}
       <style>{`
@@ -388,7 +405,7 @@ async function ReportsContent({ searchParams }: { searchParams: SearchParams }) 
 
 /* ───────────── Printable, light-themed business report ───────────── */
 
-function PrintSheet({ report }: { report: Report }) {
+function PrintSheet({ report, utang }: { report: Report; utang: { count: number; amount: number } }) {
   const { kpi, granularity } = report;
   const isHour = granularity === "hour";
 
@@ -588,6 +605,26 @@ function PrintSheet({ report }: { report: Report }) {
         </table>
       </div>
 
+      <div className="break-inside-avoid">
+        <h2 className={h2}>4. Utang collected</h2>
+        <table className="mt-2 w-full border-collapse">
+          <thead>
+            <tr>
+              <th className={th}>Item</th>
+              <th className={th}>Payments</th>
+              <th className={th}>Amount</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr className={tr}>
+              <td className={td}>Customer utang payments received (cash and GCash)</td>
+              <td className={td}>{utang.count}</td>
+              <td className={td}>{peso2.format(utang.amount)}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
       {/* Sign-off */}
       <div className="mt-10 grid grid-cols-2 gap-10 break-inside-avoid">
         {["Prepared by (name, signature, date)", "Reviewed by (name, signature, date)"].map((l) => (
@@ -599,7 +636,7 @@ function PrintSheet({ report }: { report: Report }) {
       </div>
 
       <p className="mt-6 border-t border-neutral-200 pt-2 text-[9px] italic text-neutral-500">
-        Notes: Figures come from recorded sales and are grouped by Philippine calendar day. The previous
+        Notes: Utang collected is money received on earlier credit sales and is not included in total sales. Figures come from recorded sales and are grouped by Philippine calendar day. The previous
         period is the window of equal length immediately before the reporting period. Deposits show
         cylinders held at the time of printing and are not limited to the reporting period.
       </p>

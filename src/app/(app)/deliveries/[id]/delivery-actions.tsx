@@ -27,6 +27,9 @@ function Err({ message }: { message: string | null }) {
 const primaryBtn =
   "h-11 w-full rounded-xl bg-orange-600 text-base text-white hover:bg-orange-700";
 
+export type ExchangeLine = { lineNo: number; name: string; quantity: number };
+export type OwedTank = { name: string; qty: number };
+
 // ---------------- Send out ----------------
 export function DispatchForm({
   id,
@@ -70,7 +73,15 @@ export function DispatchForm({
 }
 
 // ---------------- Rider: delivered + cash collected ----------------
-export function DeliveredForm({ id, expected }: { id: string; expected: number }) {
+export function DeliveredForm({
+  id,
+  expected,
+  exchangeLines = [],
+}: {
+  id: string;
+  expected: number;
+  exchangeLines?: ExchangeLine[];
+}) {
   const [state, action, pending] = useActionState(markDelivered, initial);
   const [cash, setCash] = useState(String(expected));
   const change = Math.max(0, (Number(cash) || 0) - expected);
@@ -102,6 +113,41 @@ export function DeliveredForm({ id, expected }: { id: string; expected: number }
           </>
         ) : null}
       </p>
+
+      {exchangeLines.length > 0 ? (
+        <div className="space-y-3 rounded-xl border border-neutral-200 bg-white p-4">
+          <div>
+            <p className="text-sm font-medium">Empty cylinders received</p>
+            <p className="text-xs text-neutral-500">
+              If the customer did not hand over an empty, enter how many are missing. Leave 0 if
+              you received all of them.
+            </p>
+          </div>
+          {exchangeLines.map((l) => (
+            <div key={l.lineNo} className="flex items-center justify-between gap-3">
+              <label htmlFor={`borrowed-${id}-${l.lineNo}`} className="text-sm">
+                {l.name}
+                <span className="block text-xs text-neutral-500">
+                  Exchanged: {l.quantity}
+                </span>
+              </label>
+              <input
+                id={`borrowed-${id}-${l.lineNo}`}
+                name={`borrowed_${l.lineNo}`}
+                type="number"
+                inputMode="numeric"
+                min={0}
+                max={l.quantity}
+                step={1}
+                defaultValue={0}
+                aria-label={`Empties not received for ${l.name}`}
+                className={`${inputClass} w-24 text-center`}
+              />
+            </div>
+          ))}
+        </div>
+      ) : null}
+
       <Err message={state.error} />
       <Button type="submit" disabled={pending} className={primaryBtn}>
         {pending ? "Saving..." : "Delivered"}
@@ -116,15 +162,18 @@ export function ConfirmForm({
   expected,
   collected,
   riderName,
+  owedTanks = [],
 }: {
   id: string;
   expected: number;
   collected: number;
   riderName: string;
+  owedTanks?: OwedTank[];
 }) {
   const [state, action, pending] = useActionState(confirmPayment, initial);
   const [amount, setAmount] = useState(String(expected));
   const diff = Math.round(((Number(amount) || 0) - expected) * 100) / 100;
+  const owedTotal = owedTanks.reduce((s, t) => s + t.qty, 0);
 
   return (
     <form action={action} className="space-y-3">
@@ -133,6 +182,27 @@ export function ConfirmForm({
         {riderName} collected {peso.format(collected)} from the customer. You should receive{" "}
         <span className="font-medium text-neutral-900">{peso.format(expected)}</span>.
       </p>
+
+      {owedTotal > 0 ? (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+          <p className="font-medium">
+            The customer did not hand over {owedTotal} empty{" "}
+            {owedTotal === 1 ? "cylinder" : "cylinders"}.
+          </p>
+          <ul className="mt-1 list-disc pl-5">
+            {owedTanks.map((t, i) => (
+              <li key={i}>
+                {t.qty} × {t.name}
+              </li>
+            ))}
+          </ul>
+          <p className="mt-1 text-xs">
+            Confirming records {owedTotal === 1 ? "it" : "them"} as borrowed. The customer will
+            appear under Return cylinder until they bring {owedTotal === 1 ? "it" : "them"} back.
+          </p>
+        </div>
+      ) : null}
+
       <label htmlFor={`amount-${id}`} className="text-sm font-medium">
         Amount you received
       </label>

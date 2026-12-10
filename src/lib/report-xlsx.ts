@@ -378,6 +378,16 @@ export async function buildWorkbook(report: Report, businessName: string) {
     );
   }
 
+  // 4. Utang collected
+  r = section(ws, r + 1, "4.  UTANG COLLECTED (NOT INCLUDED IN SALES)", LAST);
+  r = table(
+    ws,
+    r,
+    ["Item", "Payments", "Amount"],
+    [["Customer utang payments received (cash and GCash)", report.utang.count, report.utang.amount]],
+    [undefined, INT, PESO],
+  );
+
   // Sign-off + notes
   r = section(ws, r + 1, "SIGN-OFF", LAST);
   r = signOff(ws, r + 1);
@@ -386,7 +396,7 @@ export async function buildWorkbook(report: Report, businessName: string) {
   ws.mergeCells(r, 2, r + 2, LAST);
   const note = ws.getCell(r, 2);
   note.value =
-    "Notes: Figures come from recorded sales and are grouped by Philippine calendar day. " +
+    "Notes: Utang collected is money received on earlier credit sales and is not part of total sales. Figures come from recorded sales and are grouped by Philippine calendar day. " +
     "The previous period is the window of equal length immediately before the reporting period. " +
     "Deposits show cylinders held at the time of export and are not limited to the reporting period.";
   note.font = font({ size: 8, italic: true, color: { argb: MUTED } });

@@ -16,9 +16,6 @@ import {
 } from "@/lib/deliveries";
 import { CancelForm, ConfirmForm, DeliveredForm, DispatchForm } from "./delivery-actions";
 
-
-
-
 export const instant = false;
 
 type Params = Promise<{ id: string }>;
@@ -102,6 +99,19 @@ async function Detail({ params, searchParams }: { params: Params; searchParams: 
   const collected = num(order.cash_collected);
   const diff = num(order.handover_difference);
 
+  // Exchange lines: the rider reports empties the customer did not hand over.
+  const exchangeLines = items
+    .filter((i) => String(i.sale_type) === "exchange")
+    .map((i) => ({
+      lineNo: num(i.line_no),
+      name: String(i.product_name ?? "Cylinder"),
+      quantity: num(i.quantity),
+    }));
+  const owedTanks = items
+    .filter((i) => String(i.sale_type) === "exchange" && num(i.borrowed_qty) > 0)
+    .map((i) => ({ name: String(i.product_name ?? "Cylinder"), qty: num(i.borrowed_qty) }));
+  const owedTotal = owedTanks.reduce((s, t) => s + t.qty, 0);
+
   return (
     <>
       <div className="mt-3 flex flex-wrap items-center gap-3">
@@ -161,6 +171,11 @@ async function Detail({ params, searchParams }: { params: Params; searchParams: 
                 <span className="text-neutral-500">
                   ({SALE_TYPE_SHORT[String(i.sale_type)] ?? String(i.sale_type)})
                 </span>
+                {num(i.borrowed_qty) > 0 ? (
+                  <span className="mt-0.5 block text-xs text-amber-700">
+                    {num(i.borrowed_qty)} empty not received
+                  </span>
+                ) : null}
               </span>
               <span>{peso.format(num(i.line_total))}</span>
             </div>
@@ -191,6 +206,12 @@ async function Detail({ params, searchParams }: { params: Params; searchParams: 
           ) : (
             <p className="text-emerald-700">Matched the expected amount.</p>
           )}
+          {owedTotal > 0 ? (
+            <p className="text-amber-700">
+              {owedTotal} empty {owedTotal === 1 ? "cylinder was" : "cylinders were"} not handed over
+              and {owedTotal === 1 ? "is" : "are"} recorded as borrowed.
+            </p>
+          ) : null}
         </section>
       ) : null}
 
@@ -199,7 +220,9 @@ async function Detail({ params, searchParams }: { params: Params; searchParams: 
           <DispatchForm id={id} riders={dispatchRiders} />
         ) : null}
 
-        {status === "out_for_delivery" ? <DeliveredForm id={id} expected={expected} /> : null}
+        {status === "out_for_delivery" ? (
+          <DeliveredForm id={id} expected={expected} exchangeLines={exchangeLines} />
+        ) : null}
 
         {status === "delivered" && role === "owner" ? (
           <ConfirmForm
@@ -207,6 +230,7 @@ async function Detail({ params, searchParams }: { params: Params; searchParams: 
             expected={expected}
             collected={collected}
             riderName={riderName ?? "The rider"}
+            owedTanks={owedTanks}
           />
         ) : null}
         {status === "delivered" && role !== "owner" ? (

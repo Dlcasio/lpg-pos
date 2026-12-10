@@ -49,6 +49,8 @@ export type Report = {
     amount: number;
     byProduct: { name: string; count: number; amount: number }[];
   };
+  /** Utang payments received in the period (cash and GCash). Not sales. */
+  utang: { count: number; amount: number };
   generatedAt: string;
 };
 
@@ -149,7 +151,7 @@ export async function getReport(sel: Selection): Promise<Report> {
 
   const supabase = await createClient();
 
-  const [sales, depositRows] = await Promise.all([
+  const [sales, depositRows, utangRows] = await Promise.all([
     fetchAll<SaleRow>((from, to) =>
       supabase
         .from("sales")
@@ -165,6 +167,17 @@ export async function getReport(sel: Selection): Promise<Report> {
         .from("cylinder_deposits")
         .select("product_name, amount")
         .eq("status", "held")
+        .order("id", { ascending: true })
+        .range(from, to),
+    ),
+    fetchAll<{ amount: number | string }>((from, to) =>
+      supabase
+        .from("payments")
+        .select("amount")
+        .is("sale_id", null)
+        .in("method", ["cash", "gcash"])
+        .gte("created_at", new Date(start).toISOString())
+        .lt("created_at", new Date(end).toISOString())
         .order("id", { ascending: true })
         .range(from, to),
     ),
@@ -283,6 +296,10 @@ export async function getReport(sel: Selection): Promise<Report> {
       byProduct: [...products.entries()]
         .map(([name, v]) => ({ name, count: v.count, amount: r2(v.amount) }))
         .sort((a, b) => b.amount - a.amount),
+    },
+    utang: {
+      count: utangRows.length,
+      amount: r2(utangRows.reduce((s, u) => s + (Number(u.amount) || 0), 0)),
     },
     generatedAt: new Date().toISOString(),
   };

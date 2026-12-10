@@ -179,10 +179,30 @@ export async function markDelivered(
   if (!id.success) return { error: id.error.issues[0].message };
   if (!cash.success) return { error: cash.error.issues[0].message };
 
+  // Empties the customer did not hand over. Fields are named borrowed_<line_no>.
+  const borrowed: { line_no: number; quantity: number }[] = [];
+  for (const [key, value] of formData.entries()) {
+    if (!key.startsWith("borrowed_")) continue;
+    const lineNo = Number(key.slice("borrowed_".length));
+    const qty = Number(String(value).trim() || 0);
+    if (
+      !Number.isInteger(lineNo) ||
+      lineNo < 1 ||
+      lineNo > 100 ||
+      !Number.isInteger(qty) ||
+      qty < 0 ||
+      qty > 1000
+    ) {
+      return { error: "Enter a whole number for the empties not received." };
+    }
+    if (qty > 0) borrowed.push({ line_no: lineNo, quantity: qty });
+  }
+
   const supabase = await createClient();
   const { error } = await supabase.rpc("mark_delivery_delivered", {
     p_order: id.data,
     p_cash_collected: cash.data,
+    p_borrowed: borrowed,
   });
   if (error) return { error: friendly(error) };
 
@@ -245,5 +265,4 @@ export async function cancelDelivery(
 
   revalidatePath("/deliveries");
   redirect("/deliveries");
-  
 }
